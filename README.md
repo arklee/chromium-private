@@ -5,8 +5,8 @@
 ## Windows 优先
 
 - 本地快速验证需要 Node.js 24 和 OpenSSL 3。安装 Git for Windows 时通常已经附带 OpenSSL。解压后双击 Windows-test.cmd 可测试已安装的 Chrome，也可将自编译的 chrome.exe 拖到脚本上。测试只使用临时配置，不更改系统根证书。
-- GitHub 标准机器可以运行 Desktop HTTPS proxy tests。把包内文件连同 .github 隐藏目录放入受信任仓库的默认分支后，在 Actions 手动运行。默认只测 Windows，勾选 include_mac 后增加 Mac。该任务验证预装浏览器，不下载 Chromium 源码。私有仓库可能消耗 Actions 配额。
-- Chromium desktop baseline 使用自托管机器构建。环境要求见计划，另需 OpenSSL 3 可从服务账号的 PATH 调用。工作流设置 Node.js 24，在新编译的浏览器通过六项检查后才上传安装包或应用包。未验证安装器本身、签名或自动升级。
+- GitHub 标准机器可以运行 Desktop HTTPS proxy tests。在 Actions 中手动运行。默认只测 Windows，勾选 include_mac 后增加 Mac。该任务验证预装浏览器，不下载 Chromium 源码。私有仓库可能消耗 Actions 配额。
+- 完整构建流程保存在 ci/chromium.yml.example，公开仓库不会加载该模板。仅在受信任的私有仓库中将其复制为 .github/workflows/chromium.yml，再使用专用自托管机器构建。环境要求见计划，另需 OpenSSL 3 可从服务账号的 PATH 调用。工作流设置 Node.js 24，在新编译的浏览器通过六项检查后才上传安装包或应用包。未验证安装器本身、签名或自动升级。
 
 ## 测试边界
 
