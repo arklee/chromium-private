@@ -2,7 +2,7 @@
 import {execFileSync, spawn} from 'node:child_process';
 import {mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,relative,isAbsolute} from 'node:path';
 import {createHash, createPublicKey, randomUUID} from 'node:crypto';
 import {createServer} from 'node:https';
 import {createSecureServer} from 'node:http2';
@@ -50,16 +50,48 @@ async function checkRejectedStartup() {
   }
 }
 
-async function runBrowser(profile,args,url,auth,endpoint,settings) {
+// Capture the actual packaged launcher's browser arguments. Replay them with
+// headless test controls so the production launcher needs no debug switches.
+async function launchedProfile(base, endpoint) {
+  const env={...process.env};
+  for(const key of Object.keys(env)) {
+    if(['APPDATA','HOME','XDG_CONFIG_HOME'].includes(key.toUpperCase())) delete env[key];
+  }
+  Object.assign(env,{HOME:base,APPDATA:base,XDG_CONFIG_HOME:base});
+  let initial;
+  for(const saved of [false,true]) {
+    const file=join(base,saved?'saved.json':'first.json');
+    env.DESKTOP_TEST_CAPTURE=file;
+    execFileSync(process.env.TEST_LAUNCHER,[
+      '-browser',process.env.TEST_CAPTURE,...(saved?['-saved']:['-endpoint',endpoint])
+    ],{env,timeout:15000,stdio:'pipe'});
+    let args;
+    for(let i=0;i<200;i++) {
+      try {args=JSON.parse(readFileSync(file,'utf8'));break;} catch {await delay(25);}
+    }
+    assert(args,'Launcher did not start browser probe');
+    assert.equal(args.length,6);
+    assert.equal(args[3],'--proxy-server='+endpoint);
+    assert(args[2].startsWith('--user-data-dir='));
+    if(saved) assert.deepEqual(args,initial);
+    initial=args;
+  }
+  const profile=initial[2].slice('--user-data-dir='.length);
+  const rel=relative(base,profile);
+  assert(rel && !rel.startsWith('..') && !isAbsolute(rel));
+  return {profile,args:initial};
+}
+
+async function runBrowser(profile,args,url,auth,endpoint,settings,launcherArgs) {
   // A restarted profile may still contain the previous debugging port.
   rmSync(join(profile,'DevToolsActivePort'),{force:true});
   const env={...process.env,NO_PROXY:'localhost,127.0.0.1'};
   delete env.CHROMIUM_HTTPS_PROXY;
   if(endpoint) env.CHROMIUM_HTTPS_PROXY=endpoint;
-  const child=spawn(browser,['--headless','--no-first-run','--no-default-browser-check',
+  const child=spawn(browser,['--headless',
     '--disable-background-networking','--disable-component-update','--disable-extensions',
-    '--disable-sync','--disable-gpu','--remote-debugging-port=0','--user-data-dir='+profile,
-    ...args,'about:blank'],{stdio:'ignore',env});
+    '--disable-sync','--disable-gpu','--remote-debugging-port=0',...args,
+    ...(launcherArgs??['--no-first-run','--no-default-browser-check','--user-data-dir='+profile,'about:blank'])],{stdio:'ignore',env});
   const exit=once(child,'exit');
   let socket;
   try {
@@ -217,15 +249,21 @@ async function scenario(mode,outer,inner) {
       console.log('Settings save, restart, HTTPS tunnel, strict lock and reset passed');
       return;
     }
-    const result=await runBrowser(profile,args,'https://'+authority+'/',
+    let captured;
+    if(mode==='auth-ok' && process.env.TEST_LAUNCHER) {
+      args.pop();
+      captured=await launchedProfile(profile,endpoint);
+    }
+    const result=await runBrowser(captured?.profile??profile,args,'https://'+authority+'/',
       mode==='auth-ok'?{origin:'https://'+host+':'+p,password}:null,
-      patched && mode!=='control'?'https://'+host+':'+p:undefined);
+      patched && mode!=='control'?'https://'+host+':'+p:undefined,undefined,captured?.args);
     console.log(JSON.stringify({mode,...result,tunnels,hits,attempts,accepted,forwarded,challenges,authenticated,resets}));
     const success=['control','ok','auth-ok'].includes(mode);
     assert.equal(result.rendered,success);
     assert.equal(hits.length>0,success || mode==='reset');
     assert(!leaked,'Unexpected credentials at origin');
     if(mode==='auth-ok') assert(challenges>0 && authenticated>0);
+    if(captured) console.log('Packaged launcher: saved profile and authenticated browser replay passed');
     if(mode==='reset') {
       assert(resets>0 && resets===hits.length);
       assert.match(result.error,/CONNECTION|EMPTY_RESPONSE|HTTP2|TUNNEL|NETWORK/);
@@ -310,7 +348,10 @@ async function gatewayTest(outer,inner) {
     try {
       const [data]=await once(child.stdout,'data',{signal:AbortSignal.timeout(10000)});
       assert.match(data.toString(),/FIXTURE_READY/);
-      const result=await runBrowser(profile,args,'https://origin.test/',{origin:endpoint,password,realm:'Desktop HTTPS proxy'});
+      const captured=process.env.TEST_LAUNCHER?await launchedProfile(profile,endpoint):null;
+      if(captured) args.pop();
+      const result=await runBrowser(captured?.profile??profile,args,'https://origin.test/',
+        {origin:endpoint,password,realm:'Desktop HTTPS proxy'},undefined,undefined,captured?.args);
       assert(result.rendered && hits>0,JSON.stringify(result));
       console.log('Gateway authentication, private-address denial and Chromium tunnel passed');
     } finally {
