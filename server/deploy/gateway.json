@@ -1,0 +1,20 @@
+{
+  "admin": {"disabled": true},
+  "logging": {"logs": {"default": {"level": "WARN"}}},
+  "apps": {
+    "tls": {"certificates": {"automate": ["proxy.example.com"]}},
+    "http": {"servers": {"gateway": {
+      "listen": [":443"],
+      "protocols": ["h1","h2"],
+      "tls_connection_policies": [{"protocol_min":"tls1.2"}],
+      "automatic_https": {"disable_redirects":true},
+      "read_header_timeout": "10s",
+      "idle_timeout": "3m",
+      "routes": [{"handle": [{
+        "handler": "desktop_proxy",
+        "accounts": "/etc/desktop-proxy/accounts",
+        "stats": "/var/lib/desktop-proxy/traffic.json"
+      }]}]
+    }}}
+  }
+}

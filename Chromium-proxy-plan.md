@@ -6,7 +6,7 @@ Windows x64 优先，macOS Apple Silicon 作为可选目标。Linux 暂缓，仅
 
 1. 使用固定版本和自动补丁先在 Windows x64 上构建 Chromium，确认安装包可在干净的 Windows 测试机启动。记录首次与增量构建时间，再复测代理、证书错误与断线行为。Windows 通过后再验证 macOS。
 2. macOS 首轮假设使用 Apple Silicon，独立手动触发，不阻塞 Windows。先在本机测试应用包。若需 Intel 或通用包，再单独评估。两个平台均未配置发布签名或 Apple 公证。
-3. Windows 主线当前要求 VS 2026、桌面 C++、MFC/ATL、Windows 11 SDK 10.0.28000.2270 及调试工具 10.0.26100.3323 或更高。至少 100 GB 空闲 NTFS。macOS 使用 APFS、Xcode 和匹配的 macOS SDK。固定版本后以对应提交的文档为准。建议两端预留 300 GB 可用空间以容纳增量构建。
+3. Windows 主线当前要求 VS 2026、桌面 C++、MFC/ATL、Windows 11 SDK 10.0.28000.2270 及调试工具 10.0.26100.3323 或更高。至少 100 GB 空闲 NTFS。macOS 使用 APFS、Xcode 和匹配的 macOS SDK。固定版本后以对应提交的文档为准。建议安装工具链后先预留 150 至 200 GB，实际峰值随版本变化。32 GB Windows 默认 3 个并行任务，48 GB Mac 默认 5 个。如遇内存压力可调低 jobs_limit，保留原输出目录做增量构建。
 4. [Windows 官方说明](https://chromium.googlesource.com/chromium/src/+/main/docs/windows_build_instructions.md) · [Mac 官方说明](https://chromium.googlesource.com/chromium/src/+/main/docs/mac_build_instructions.md)
 
 ### GitHub Actions 完整构建模板

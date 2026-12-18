@@ -7,6 +7,10 @@ on:
         default: '0a02ae1f340f977435f8733bd05012a76919c41d'
         required: true
         type: string
+      jobs_limit:
+        description: Parallel tasks (blank uses 3 for Windows, 5 for Mac)
+        required: false
+        type: string
       platform:
         description: Build platform
         type: choice
@@ -18,6 +22,7 @@ concurrency:
   group: chromium-${{ inputs.platform }}
   cancel-in-progress: false
 env:
+  CHROMIUM_JOBS: ${{ inputs.jobs_limit || (inputs.platform == 'windows' && '3' || '5') }}
   REVISION: ${{ inputs.revision }}
 jobs:
   windows:

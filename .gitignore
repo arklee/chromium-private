@@ -1,0 +1,13 @@
+/server/deploy/desktop-proxy
+/server/server
+/client/client
+/client/client.exe
+**/__pycache__/
+*.key
+*.pem
+*.pfx
+*.crt
+*.test
+/dist/
+/accounts/
+traffic.json

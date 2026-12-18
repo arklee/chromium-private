@@ -1,8 +1,14 @@
 # Chromium 桌面 HTTPS 代理
 
-面向 Windows x64 和 Apple Silicon Mac 的源码补丁。基于 [Chromium 0a02ae1](https://github.com/chromium/chromium/commit/0a02ae1f340f977435f8733bd05012a76919c41d)。当前处于编译前阶段，尚无安装包。
+面向 Windows x64 和 Apple Silicon Mac 的源码补丁。基于 [Chromium 0a02ae1](https://github.com/chromium/chromium/commit/0a02ae1f340f977435f8733bd05012a76919c41d)。定制浏览器仍需要完整编译。
 
-## 两种配置方式
+## 直接使用
+
+- [服务端部署与账号管理](server/README.md)提供 Linux x64 的 Caddy 网关，支持标准 HTTPS 代理。
+- [桌面客户端](client/README.md)使用独立个人资料启动已安装的浏览器，支持 Windows x64 和 Apple Silicon Mac。无需编译完整 Chromium。
+- 运行 Actions 的 Build gateway and desktop launchers 可生成三个发行包。构建任务不包含真实域名或用户密码，也不部署在线服务。
+
+## 定制 Chromium 的两种配置方式
 
 **浏览器设置**。在定制版的「设置 → 系统」打开 HTTPS 代理，填写形如 `https://proxy.example.com:443` 的地址，选择「保存并启用」。选择「恢复系统设置」只清除本功能保存的配置。地址写入当前个人资料的代理偏好，不修改操作系统。页面显示的是配置状态，不代表服务器可达。
 
@@ -23,7 +29,7 @@ Windows 本地回归需要 Node.js 24 和 OpenSSL 3。双击 Windows-test.cmd �
 
 ## 准备源码
 
-运行器要求见[构建计划](Chromium-proxy-plan.md)。在目标系统先安装 Git、depot_tools 和对应工具链，确保运行账号能使用 Python 3.10 以上版本。准备脚本需要联网下载 Chromium 及依赖，目标须为空目录，建议 300 GB 可用空间。
+运行器要求见[构建计划](Chromium-proxy-plan.md)。在目标系统先安装 Git、depot_tools 和对应工具链，确保运行账号能使用 Python 3.10 以上版本。准备脚本需要联网下载 Chromium 及依赖，目标须为空目录，建议先预留 150 至 200 GB 可用空间，实际占用取决于版本和构建选项。
 
 1. 使用 `python3 -B chromium/prepare.py D:\cr` 准备 Windows 工作区，Mac 可用 `python3 -B chromium/prepare.py ~/cr`。脚本固定版本，关闭常规同步钩子，检查补丁后停止，不运行 GN 或 Ninja。已有干净源码树时可从 src 目录调用本项目的 `chromium/overlay.py --check`，无需重新下载。
 2. `chromium/startup.patch` 与 `chromium/required_https_proxy.h` 共同构成补丁。直接使用构建模板时不要预先打补丁。需要单文件时可用 Python 调用 `overlay.patch()` 获取完整字节，或在支持二进制重定向的终端将 `python3 -B chromium/overlay.py --export` 输出保存为补丁。

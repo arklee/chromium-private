@@ -1,5 +1,7 @@
 """Apply the desktop patch to a clean Chromium checkout for one build."""
 from pathlib import Path
+import os
+import shutil
 import subprocess
 import sys
 
@@ -25,6 +27,11 @@ def apply(src, reverse=False, check=False):
     subprocess.run(args, cwd=src, input=patch(), check=True)
 
 
+def report_space(src, stage):
+    free = shutil.disk_usage(src).free / 1e9
+    print(f"{stage}: {free:.1f} GB free on {src}", flush=True)
+
+
 def main():
     if sys.argv[1:] == ["--export"]:
         sys.stdout.buffer.write(patch())
@@ -43,14 +50,20 @@ def main():
         sys.exit("Usage from Chromium src: python3 overlay.py win|mac out/Directory")
     win = sys.argv[1] == "win"
     output = sys.argv[2]
+    jobs = int(os.getenv("CHROMIUM_JOBS", "3" if win else "5"))
+    if not 1 <= jobs <= 128:
+        sys.exit("CHROMIUM_JOBS must be between 1 and 128")
+    report_space(src, "Before GN")
     apply(src, check=True)
     apply(src)
     try:
         subprocess.run(["gn.bat" if win else "gn", "gen", output], check=True)
-        subprocess.run(["autoninja.bat" if win else "autoninja", "-C", output,
+        report_space(src, "Before compile")
+        subprocess.run(["autoninja.bat" if win else "autoninja", "-j", str(jobs), "-C", output,
                         "mini_installer" if win else "chrome"], check=True)
     finally:
         apply(src, reverse=True)
+        report_space(src, "After build attempt")
 
 
 if __name__ == "__main__":

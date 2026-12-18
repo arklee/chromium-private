@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from overlay import REVISION, ROOT
+from overlay import REVISION, ROOT, report_space
 
 
 def prepare(dest):
@@ -20,6 +20,7 @@ def prepare(dest):
     if not tool or not shutil.which("git"):
         sys.exit("Install Git and add depot_tools to PATH first")
     dest.mkdir(parents=True, exist_ok=True)
+    report_space(dest, "Before checkout")
     if shutil.disk_usage(dest).free < 100_000_000_000:
         sys.exit("Less than 100 GB free for the checkout")
     env = dict(os.environ, DEPOT_TOOLS_WIN_TOOLCHAIN="0")
@@ -35,6 +36,7 @@ def prepare(dest):
     run(tool, "config", "--unmanaged", "https://chromium.googlesource.com/chromium/src.git")
     run(tool, "sync", "--nohooks", "--no-history", "--revision", "src@" + REVISION)
     src = dest / "src"
+    report_space(src, "After sync")
     run("git", "config", "--local", "core.autocrlf", "false", cwd=src)
     run(sys.executable, "-B", str(ROOT / "overlay.py"), "--check", cwd=src)
     print("CHROMIUM_SRC =", src)

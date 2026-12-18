@@ -1,0 +1,110 @@
+name: Build gateway and desktop launchers
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify and build the Linux gateway
+        working-directory: server
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go mod verify
+          go test -mod=readonly ./...
+          go vet ./...
+          go build -mod=readonly -trimpath -ldflags="-s -w" -o deploy/desktop-proxy .
+          go test -c -o "$RUNNER_TEMP/server.test" .
+          bash -n deploy/install.sh
+      - name: Exercise Caddy and browser authentication on loopback
+        run: |
+          export TEST_GATEWAY="$PWD/server/deploy/desktop-proxy"
+          export TEST_FIXTURE="$RUNNER_TEMP/server.test"
+          node tests/proxy.mjs "$(command -v google-chrome)"
+      - name: Package systemd deployment
+        run: |
+          cp server/README.md server/deploy/
+          tar -C server/deploy -czf gateway-linux-x64.tar.gz desktop-proxy gateway.json desktop-proxy.service install.sh README.md
+          sha256sum gateway-linux-x64.tar.gz > gateway-linux-x64.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gateway-linux-x64
+          path: gateway-linux-x64.tar.gz*
+          if-no-files-found: error
+          retention-days: 14
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            package: launcher-windows-x64
+          - os: macos-latest
+            package: launcher-macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: client/go.mod
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Validate profile selection and pinned Chromium patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tests/check_patch.py
+          node tests/settings-state.mjs
+          cd client
+          go test ./...
+          go vet ./...
+      - name: Package Windows x64
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          node tests/proxy.mjs "${env:ProgramFiles}\Google\Chrome\Application\chrome.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory dist
+          go -C client build -trimpath -ldflags="-s -w -H=windowsgui" -o ../dist/DesktopProxy.exe .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item client/README.md dist/
+          (Get-FileHash dist/DesktopProxy.exe -Algorithm SHA256).Hash | Set-Content dist/SHA256.txt
+      - name: Package Apple Silicon
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          node tests/proxy.mjs "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          mkdir -p dist DesktopProxy.app/Contents/MacOS
+          cp client/Info.plist DesktopProxy.app/Contents/
+          GOARCH=arm64 go -C client build -trimpath -ldflags="-s -w" -o ../DesktopProxy.app/Contents/MacOS/DesktopProxy .
+          codesign --force --sign - DesktopProxy.app
+          codesign --verify --strict DesktopProxy.app
+          ditto -c -k --keepParent DesktopProxy.app dist/DesktopProxy.zip
+          cp client/README.md dist/
+          (cd dist && shasum -a 256 DesktopProxy.zip > SHA256.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.package }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

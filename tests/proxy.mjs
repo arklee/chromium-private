@@ -97,7 +97,7 @@ async function runBrowser(profile,args,url,auth,endpoint,settings) {
           call('Fetch.continueRequest',{requestId:params.requestId}).catch(e=>{authError=e;});
         } else if(method==='Fetch.authRequired') {
           const {requestId,authChallenge:c}=params;
-          const allowed=c.source==='Proxy' && c.realm==='local' && c.origin===auth.origin;
+          const allowed=c.source==='Proxy' && c.realm===(auth.realm??'local') && c.origin===auth.origin;
           const authChallengeResponse=allowed
             ? {response:'ProvideCredentials',username:'test',password:auth.password}
             : {response:'CancelAuth'};
@@ -146,6 +146,7 @@ async function scenario(mode,outer,inner) {
       return;
     }
     res.setHeader('Content-Type','text/html');
+    res.setHeader('Cache-Control','no-store');
     res.end('<title>loopback-ok</title>');
   });
   origin.on('connection',()=>accepted++);
@@ -192,8 +193,8 @@ async function scenario(mode,outer,inner) {
       }}));
       for(let i=0;i<2;i++) {
         const before=forwarded;
-        const saved=await runBrowser(profile,args,'https://'+authority+'/');
-        assert(saved.rendered && forwarded>before && accepted===forwarded && !leaked);
+        const saved=await runBrowser(profile,args,'https://'+authority+'/?nonce='+randomUUID());
+        assert(saved.rendered && forwarded>before && accepted===forwarded && !leaked,JSON.stringify({saved,accepted,forwarded,before,leaked}));
         assert.equal(JSON.parse(readFileSync(file,'utf8')).proxy.desktop_https_proxy,true);
       }
       assert.deepEqual(tunnels[0],['h2','TLSv1.3']);
@@ -206,7 +207,7 @@ async function scenario(mode,outer,inner) {
       const pref=()=>JSON.parse(readFileSync(join(profile,'Default','Preferences'),'utf8')).proxy;
       assert.equal(pref().server,endpoint);
       assert.equal(pref().desktop_https_proxy,true);
-      const saved=await runBrowser(profile,args,'https://'+authority+'/');
+      const saved=await runBrowser(profile,args,'https://'+authority+'/?nonce='+randomUUID());
       assert(saved.rendered && forwarded>0 && accepted===forwarded && !leaked);
       assert.deepEqual(tunnels[0],['h2','TLSv1.3']);
       await runBrowser(profile,[...args,'--require-https-proxy'],null,null,endpoint,
@@ -243,9 +244,87 @@ async function scenario(mode,outer,inner) {
     if(mode==='auth') assert.match(result.error,/AUTH|PROXY|TUNNEL|ABORTED/);
   } finally {origin.close();proxy.close();}
 }
+async function gatewayTest(outer,inner) {
+  const gateway=process.env.TEST_GATEWAY;
+  const accounts=join(root,'accounts');
+  const password=execFileSync(gateway,['account',accounts,'add','test'],{encoding:'utf8'}).trim();
+  const endpointFile=join(root,'caddy.json');
+  const mode='gateway';
+  const profile=join(root,mode);
+  mkdirSync(profile);
+  let hits=0;
+  const origin=createServer(inner,(req,res)=>{
+    assert(!req.headers.authorization && !req.headers['proxy-authorization']);
+    hits++;
+    res.setHeader('Content-Type','text/html');
+    res.setHeader('Cache-Control','no-store');
+    res.end('<title>loopback-ok</title>');
+  });
+  const originPort=await listen(origin);
+  const portFinder=tcpServer();
+  const port=await listen(portFinder);
+  await new Promise(resolve=>portFinder.close(resolve));
+  const endpoint='https://'+host+':'+port;
+  const config=JSON.parse(readFileSync(new URL('../server/deploy/gateway.json',import.meta.url)));
+  config.apps.tls.certificates={load_files:[{certificate:join(root,host+'.crt'),key:join(root,host+'.key')}]};
+  const server=config.apps.http.servers.gateway;
+  server.listen=[host+':'+port];
+  server.automatic_https={disable:true};
+  const handler=server.routes[0].handle[0];
+  handler.accounts=accounts;
+  handler.stats=join(root,'traffic.json');
+  const env={...process.env,TEST_PROXY_ROOT:root,HOME:root,XDG_DATA_HOME:root,XDG_CONFIG_HOME:root};
+  const args=['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+    '--ignore-certificate-errors-spki-list='+outer.pin+','+inner.pin,
+    '--proxy-server='+endpoint];
+  try {
+    // Check the release module rejects private destinations on a real TLS connection.
+    writeFileSync(endpointFile,JSON.stringify(config));
+    execFileSync(gateway,['validate','--config',endpointFile],{env,stdio:'pipe'});
+    const prod=spawn(gateway,['run','--config',endpointFile],{env,stdio:['ignore','ignore','inherit']});
+    const prodExit=once(prod,'exit');
+    try {
+      for(let i=0;i<100;i++) {
+        const c=connect(port,host);
+        try {await once(c,'connect');c.destroy();break;} catch {await delay(50);}
+      }
+      const {connect:h2}=await import('node:http2');
+      const session=h2(endpoint,{ca:outer.cert});
+      try {
+        for(const [secret,status] of [['',407],[password,403]]) {
+          const headers={':method':'CONNECT',':authority':'127.0.0.1:443'};
+          if(secret) headers['proxy-authorization']='Basic '+Buffer.from('test:'+secret).toString('base64');
+          const stream=session.request(headers);
+          const [response]=await once(stream,'response',{signal:AbortSignal.timeout(5000)});
+          assert.equal(response[':status'],status);
+          stream.close();
+        }
+      } finally {session.destroy();}
+    } finally {prod.kill();await prodExit;}
+    // A test-only dialer permits exactly origin.test:443 and nothing else.
+    handler.handler='loopback_fixture';
+    handler.origin=String(originPort);
+    writeFileSync(endpointFile,JSON.stringify(config));
+    const child=spawn(process.env.TEST_FIXTURE,['-test.run=^TestBrowserFixture$'],{env,stdio:['pipe','pipe','inherit']});
+    const exit=once(child,'exit');
+    try {
+      const [data]=await once(child.stdout,'data',{signal:AbortSignal.timeout(10000)});
+      assert.match(data.toString(),/FIXTURE_READY/);
+      const result=await runBrowser(profile,args,'https://origin.test/',{origin:endpoint,password,realm:'Desktop HTTPS proxy'});
+      assert(result.rendered && hits>0,JSON.stringify(result));
+      console.log('Gateway authentication, private-address denial and Chromium tunnel passed');
+    } finally {
+      child.stdin.end();
+      const watchdog=setTimeout(()=>child.kill(),10000);
+      try {assert.equal((await exit)[0],0);} finally {clearTimeout(watchdog);}
+    }
+  } finally {origin.close();}
+}
+
 try {
   if(patched) await checkRejectedStartup();
   const outer=certificate(host),inner=certificate('origin.test');
+  if(process.env.TEST_GATEWAY) await gatewayTest(outer,inner);
   for(const mode of ['control','ok','proxy-cert','site-cert','drop','auth','auth-ok','reset']) await scenario(mode,outer,inner);
   await scenario('profile',outer,inner);
   if(patched) await scenario('settings',outer,inner);
