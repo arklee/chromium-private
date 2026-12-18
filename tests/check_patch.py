@@ -19,6 +19,8 @@ with tempfile.TemporaryDirectory() as directory:
             files[path] = response.read()
         path.write_bytes(files[path])
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    # The raw upstream blobs use LF, including on Windows.
+    subprocess.run(["git", "config", "--local", "core.autocrlf", "false"], cwd=root, check=True)
     overlay.apply(root, check=True)
     overlay.apply(root)
     header = root / "chrome/app/required_https_proxy.h"
