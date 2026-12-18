@@ -3,7 +3,7 @@ import {execFileSync, spawn} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync, mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createHash, createPublicKey} from 'node:crypto';
+import {createHash, createPublicKey, randomUUID} from 'node:crypto';
 import {createServer} from 'node:https';
 import {createSecureServer} from 'node:http2';
 import {connect,createServer as tcpServer} from 'node:net';
@@ -29,7 +29,7 @@ async function listen(server) {
   await once(server,'listening');
   return server.address().port;
 }
-async function runBrowser(profile,args,url) {
+async function runBrowser(profile,args,url,auth) {
   const child=spawn(browser,['--headless','--no-first-run','--no-default-browser-check',
     '--disable-background-networking','--disable-component-update','--disable-extensions',
     '--disable-sync','--disable-gpu','--remote-debugging-port=0','--user-data-dir='+profile,
@@ -63,6 +63,23 @@ async function runBrowser(profile,args,url) {
         socket.send(JSON.stringify({id:serial,method,params}));
       });
     }
+    let authError;
+    if(auth) {
+      socket.addEventListener('message',({data})=>{
+        const {method,params}=JSON.parse(data);
+        if(method==='Fetch.requestPaused') {
+          call('Fetch.continueRequest',{requestId:params.requestId}).catch(e=>{authError=e;});
+        } else if(method==='Fetch.authRequired') {
+          const {requestId,authChallenge:c}=params;
+          const allowed=c.source==='Proxy' && c.realm==='local' && c.origin===auth.origin;
+          const authChallengeResponse=allowed
+            ? {response:'ProvideCredentials',username:'test',password:auth.password}
+            : {response:'CancelAuth'};
+          call('Fetch.continueWithAuth',{requestId,authChallengeResponse}).catch(e=>{authError=e;});
+        }
+      });
+      await call('Fetch.enable',{handleAuthRequests:true,patterns:[{resourceType:'Document'}]});
+    }
     const result=await call('Page.navigate',{url});
     let rendered=false;
     if(!result.errorText) {
@@ -72,6 +89,7 @@ async function runBrowser(profile,args,url) {
         await delay(100);
       }
     }
+    if(authError) throw authError;
     socket.send(JSON.stringify({id:++id,method:'Browser.close'}));
     const watchdog=setTimeout(()=>child.kill(),10000);
     try {assert.equal((await exit)[0],0,'Chromium did not exit normally');} finally {clearTimeout(watchdog);}
@@ -86,8 +104,20 @@ async function scenario(mode,outer,inner) {
   mkdirSync(profile);
   const hits=[],tunnels=[];
   let attempts=0, accepted=0, forwarded=0;
+  const password=randomUUID();
+  const expected='Basic '+Buffer.from('test:'+password).toString('base64');
+  let challenges=0, authenticated=0, resets=0, leaked=false;
+  const streams=new Map();
   const origin=createServer(inner,(req,res)=>{
     hits.push([req.url,req.socket.getProtocol()]);
+    leaked ||= Boolean(req.headers.authorization || req.headers['proxy-authorization']);
+    if(mode==='reset'){
+      // Interrupt only after the origin has received the HTTPS request.
+      const stream=streams.get(req.socket.remotePort);
+      if(stream) {resets++;stream.close(8);}
+      else res.end('<title>loopback-ok</title>');
+      return;
+    }
     res.setHeader('Content-Type','text/html');
     res.end('<title>loopback-ok</title>');
   });
@@ -102,12 +132,15 @@ async function scenario(mode,outer,inner) {
       s.respond({':status':403});s.end();return;
     }
     tunnels.push([s.session.socket.alpnProtocol,s.session.socket.getProtocol()]);
-    if(mode==='auth'){
+    if(mode==='auth'||(mode==='auth-ok' && h['proxy-authorization']!==expected)){
+      challenges++;
       s.respond({':status':407,'proxy-authenticate':'Basic realm="local"'});s.end();return;
     }
+    if(mode==='auth-ok') authenticated++;
     const peer=connect(port,host,()=>{
       forwarded++;
       if(s.destroyed) return peer.destroy();
+      streams.set(peer.localPort,s);
       s.respond({':status':200});
       peer.pipe(s).pipe(peer);
     });
@@ -120,18 +153,25 @@ async function scenario(mode,outer,inner) {
     const args=['--host-resolver-rules=MAP origin.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
       '--ignore-certificate-errors-spki-list='+pins.join(','),
       mode==='control'?'--no-proxy-server':'--proxy-server=https://'+host+':'+p];
-    const result=await runBrowser(profile,args,'https://'+authority+'/');
-    console.log(JSON.stringify({mode,...result,tunnels,hits,attempts,accepted,forwarded}));
-    const success=['control','ok'].includes(mode);
+    const result=await runBrowser(profile,args,'https://'+authority+'/',
+      mode==='auth-ok'?{origin:'https://'+host+':'+p,password}:null);
+    console.log(JSON.stringify({mode,...result,tunnels,hits,attempts,accepted,forwarded,challenges,authenticated,resets}));
+    const success=['control','ok','auth-ok'].includes(mode);
     assert.equal(result.rendered,success);
-    assert.equal(hits.length>0,success);
+    assert.equal(hits.length>0,success || mode==='reset');
+    assert(!leaked,'Unexpected credentials at origin');
+    if(mode==='auth-ok') assert(challenges>0 && authenticated>0);
+    if(mode==='reset') {
+      assert(resets>0 && resets===hits.length);
+      assert.match(result.error,/CONNECTION|EMPTY_RESPONSE|HTTP2|TUNNEL|NETWORK/);
+    }
     if(success) assert.deepEqual(hits[0],['/','TLSv1.3']);
     if(mode==='control') assert(accepted>0 && forwarded===0);
     else {
       assert(attempts>0);
       assert.equal(accepted,forwarded,'Unexpected direct TCP connection');
     }
-    if(['ok','site-cert','auth'].includes(mode)) assert.deepEqual(tunnels[0],['h2','TLSv1.3']);
+    if(['ok','site-cert','auth','auth-ok','reset'].includes(mode)) assert.deepEqual(tunnels[0],['h2','TLSv1.3']);
     else assert.equal(tunnels.length,0);
     if(mode==='site-cert') assert.match(result.error,/CERT_/);
     if(mode==='proxy-cert') assert.match(result.error,/PROXY_CERTIFICATE_INVALID|CERT_/);
@@ -141,5 +181,5 @@ async function scenario(mode,outer,inner) {
 }
 try {
   const outer=certificate(host),inner=certificate('origin.test');
-  for(const mode of ['control','ok','proxy-cert','site-cert','drop','auth']) await scenario(mode,outer,inner);
+  for(const mode of ['control','ok','proxy-cert','site-cert','drop','auth','auth-ok','reset']) await scenario(mode,outer,inner);
 } finally {rmSync(root,{recursive:true,force:true,maxRetries:5});}
