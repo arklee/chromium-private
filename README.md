@@ -34,3 +34,14 @@ Windows 本地回归需要 Node.js 24 和 OpenSSL 3。双击 Windows-test.cmd �
 1. 使用 `python3 -B chromium/prepare.py D:\cr` 准备 Windows 工作区，Mac 可用 `python3 -B chromium/prepare.py ~/cr`。脚本固定版本，关闭常规同步钩子，检查补丁后停止，不运行 GN 或 Ninja。已有干净源码树时可从 src 目录调用本项目的 `chromium/overlay.py --check`，无需重新下载。
 2. `chromium/startup.patch` 与 `chromium/required_https_proxy.h` 共同构成补丁。直接使用构建模板时不要预先打补丁。需要单文件时可用 Python 调用 `overlay.patch()` 获取完整字节，或在支持二进制重定向的终端将 `python3 -B chromium/overlay.py --export` 输出保存为补丁。
 3. 完整构建模板 ci/chromium.yml.example 在公开仓库中不生效。仅在受信任的私有构建仓库使用，仓库需包含同版本的 chromium 和 tests 目录。将运行器环境变量 CHROMIUM_SRC 指向准备好的 src 目录。显式启动完整构建后，模板才会同步、执行钩子、应用补丁、生成构建文件、编译、撤回补丁并测试产物。强制中断后应检查源码树。签名和 Apple 公证尚未配置。
+
+## 在自己的电脑构建定制浏览器
+
+Windows 32 GB 可以先用 3 个并行任务，Mac 48 GB 可以先用 5 个。实际占用还取决于链接器和后台程序。设置并行数不会限制进程总内存。编译前确保 Git、depot_tools、Python 3.10+、Node.js 24、OpenSSL 3 和对应平台工具链就绪。Windows 在运行 depot_tools 前设置 DEPOT_TOOLS_WIN_TOOLCHAIN 为 0，优先使用本机 Visual Studio。请使用专用工作目录并保留增量输出。
+
+在完成上面的 prepare.py 准备步骤后，可以从本项目目录执行以下命令进行预检，不会启动编译。
+
+- Windows 用 `python3 -B chromium/local.py D:\cr\src`
+- Apple Silicon Mac 用 `python3 -B chromium/local.py ~/cr/src`
+
+在同一命令末尾增加 `--build` 才会运行钩子、应用补丁、生成 GN 文件、编译、撤回补丁并验证定制版本。增加 `--jobs 2` 可降低并行度。输出目录在 Chromium 的 out/CIWin 或 out/CIMac。重复构建不要重新运行 prepare.py。Windows 产物是 mini_installer.exe，Mac 是 Chromium.app。本机编排脚本已通过模拟测试，完整 Chromium 编译与新设置页验收待目标主机验证。
