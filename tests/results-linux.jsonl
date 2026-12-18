@@ -1,0 +1,12 @@
+{"mode":"control","rendered":true,"tunnels":[],"hits":[["/","TLSv1.3"],["/favicon.ico","TLSv1.3"]],"attempts":0,"accepted":2,"forwarded":0}
+{"mode":"ok","rendered":true,"tunnels":[["h2","TLSv1.3"],["h2","TLSv1.3"]],"hits":[["/","TLSv1.3"],["/favicon.ico","TLSv1.3"]],"attempts":3,"accepted":2,"forwarded":2}
+{"mode":"proxy-cert","rendered":false,"error":"net::ERR_PROXY_CERTIFICATE_INVALID","tunnels":[],"hits":[],"attempts":7,"accepted":0,"forwarded":0}
+{"mode":"site-cert","rendered":false,"error":"net::ERR_CERT_AUTHORITY_INVALID","tunnels":[["h2","TLSv1.3"],["h2","TLSv1.3"]],"hits":[],"attempts":4,"accepted":2,"forwarded":2}
+{"mode":"drop","rendered":false,"error":"net::ERR_PROXY_CONNECTION_FAILED","tunnels":[],"hits":[],"attempts":16,"accepted":0,"forwarded":0}
+{"mode":"auth","rendered":false,"error":"net::ERR_INVALID_AUTH_CREDENTIALS","tunnels":[["h2","TLSv1.3"],["h2","TLSv1.3"]],"hits":[],"attempts":4,"accepted":0,"forwarded":0}
+{"mode":"control","rendered":true,"tunnels":[],"hits":[["/","TLSv1.3"],["/favicon.ico","TLSv1.3"]],"attempts":0,"accepted":2,"forwarded":0}
+{"mode":"ok","rendered":true,"tunnels":[["h2","TLSv1.3"],["h2","TLSv1.3"]],"hits":[["/","TLSv1.3"],["/favicon.ico","TLSv1.3"]],"attempts":3,"accepted":2,"forwarded":2}
+{"mode":"proxy-cert","rendered":false,"error":"net::ERR_PROXY_CERTIFICATE_INVALID","tunnels":[],"hits":[],"attempts":8,"accepted":0,"forwarded":0}
+{"mode":"site-cert","rendered":false,"error":"net::ERR_CERT_AUTHORITY_INVALID","tunnels":[["h2","TLSv1.3"],["h2","TLSv1.3"]],"hits":[],"attempts":4,"accepted":2,"forwarded":2}
+{"mode":"drop","rendered":false,"error":"net::ERR_PROXY_CONNECTION_FAILED","tunnels":[],"hits":[],"attempts":16,"accepted":0,"forwarded":0}
+{"mode":"auth","rendered":false,"error":"net::ERR_INVALID_AUTH_CREDENTIALS","tunnels":[["h2","TLSv1.3"],["h2","TLSv1.3"]],"hits":[],"attempts":4,"accepted":0,"forwarded":0}

@@ -1,0 +1,44 @@
+name: Desktop HTTPS proxy tests
+on:
+  workflow_dispatch:
+    inputs:
+      include_mac:
+        type: boolean
+        description: Also run on macOS
+        default: false
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.include_mac && '["windows-latest","macos-latest"]' || '["windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test installed Chrome on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $browser = "${env:ProgramFiles}\Google\Chrome\Application\chrome.exe"
+          if (!(Test-Path $browser)) { throw 'Chrome missing from Windows image' }
+          (Get-Item $browser).VersionInfo.ProductVersion
+          openssl version
+          node tests/proxy.mjs $browser
+      - name: Test installed Chrome on Mac
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          browser="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          "$browser" --version
+          openssl version
+          node tests/proxy.mjs "$browser"

@@ -1,0 +1,101 @@
+name: Chromium desktop baseline
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full Chromium commit SHA already checked out on the runner
+        required: true
+        type: string
+      platform:
+        description: Build platform
+        type: choice
+        default: windows
+        options: [windows, macos]
+permissions:
+  contents: read
+concurrency:
+  group: chromium-${{ inputs.platform }}
+  cancel-in-progress: false
+env:
+  REVISION: ${{ inputs.revision }}
+jobs:
+  windows:
+    if: inputs.platform == 'windows'
+    runs-on: [self-hosted, Windows, X64, chromium]
+    timeout-minutes: 720
+    env:
+      DEPOT_TOOLS_WIN_TOOLCHAIN: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify source and build Windows x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Invoke-BuildStep {
+            param($Program, [string[]]$Parameters)
+            & $Program @Parameters
+            if ($LASTEXITCODE -ne 0) { throw "$Program failed ($LASTEXITCODE)" }
+          }
+          Set-Location -LiteralPath $env:CHROMIUM_SRC
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $env:REVISION -cnotmatch '^[0-9a-f]{40}$' -or $head -cne $env:REVISION) { throw 'Revision mismatch' }
+          $changes = git status --porcelain
+          if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Check source tree' }
+          Get-PSDrive -PSProvider FileSystem
+          Invoke-BuildStep 'gclient.bat' @('sync','--nohooks','--revision',"src@$head")
+          Invoke-BuildStep 'gclient.bat' @('runhooks')
+          if ((git rev-parse HEAD) -cne $head) { throw 'Source changed' }
+          New-Item -ItemType Directory -Force out/CIWin | Out-Null
+          @('is_debug = false','is_component_build = false','symbol_level = 0','target_cpu = "x64"') | Set-Content out/CIWin/args.gn -Encoding ascii
+          Invoke-BuildStep 'gn.bat' @('gen','out/CIWin')
+          Invoke-BuildStep 'autoninja.bat' @('-C','out/CIWin','mini_installer')
+          Invoke-BuildStep 'node' @("$env:GITHUB_WORKSPACE/tests/proxy.mjs","$env:CHROMIUM_SRC/out/CIWin/chrome.exe")
+          Copy-Item out/CIWin/mini_installer.exe $env:RUNNER_TEMP -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-win-x64-${{ inputs.revision }}
+          path: ${{ runner.temp }}/mini_installer.exe
+          if-no-files-found: error
+          retention-days: 5
+  macos:
+    if: inputs.platform == 'macos'
+    runs-on: [self-hosted, macOS, ARM64, chromium]
+    timeout-minutes: 720
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify source and build Apple Silicon
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${CHROMIUM_SRC:?}"
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$REVISION" ]]
+          changes=$(git status --porcelain)
+          [[ -z "$changes" ]]
+          xcrun --sdk macosx --show-sdk-version
+          df -h .
+          gclient sync --nohooks --revision "src@$REVISION"
+          gclient runhooks
+          [[ "$(git rev-parse HEAD)" == "$REVISION" ]]
+          mkdir -p out/CIMac
+          printf '%s\n' 'is_debug = false' 'is_component_build = false' 'symbol_level = 0' 'target_cpu = "arm64"' > out/CIMac/args.gn
+          gn gen out/CIMac
+          autoninja -C out/CIMac chrome
+          node "$GITHUB_WORKSPACE/tests/proxy.mjs" "$PWD/out/CIMac/Chromium.app/Contents/MacOS/Chromium"
+          ditto -c -k --keepParent out/CIMac/Chromium.app "$RUNNER_TEMP/Chromium.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chromium-mac-arm64-${{ inputs.revision }}
+          path: ${{ runner.temp }}/Chromium.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
