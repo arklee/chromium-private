@@ -23,6 +23,13 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - name: Verify upstream patch and run C++ validation tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tests/check_patch.py
+          clang++ -std=c++20 -Wall -Wextra -Werror tests/endpoint.cc -o endpoint.exe
+          ./endpoint.exe
       - name: Test installed Chrome on Windows
         if: runner.os == 'Windows'
         shell: pwsh

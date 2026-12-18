@@ -12,6 +12,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 
 const browser = process.argv[2];
+const patched = process.argv.includes('--patched');
 assert(browser, 'Specify a Chromium executable');
 const root = mkdtempSync(join(tmpdir(),'chromium-proxy-'));
 const host = '127.0.0.1';
@@ -29,11 +30,33 @@ async function listen(server) {
   await once(server,'listening');
   return server.address().port;
 }
-async function runBrowser(profile,args,url,auth) {
+async function checkRejectedStartup() {
+  // CHROME_RESULT_CODE_UNSUPPORTED_PARAM at the pinned revision.
+  for (const [name, endpoint, extra] of [
+    ['missing', undefined, []],
+    ['malformed', 'https://proxy.test:443,direct://', []],
+    ['conflict', 'https://proxy.test:443', ['--no-proxy-server']],
+  ]) {
+    const env={...process.env};
+    delete env.CHROMIUM_HTTPS_PROXY;
+    if(endpoint) env.CHROMIUM_HTTPS_PROXY=endpoint;
+    const child=spawn(browser,['--headless','--no-first-run','--disable-background-networking',
+      '--user-data-dir='+join(root,name),'--require-https-proxy',...extra,'about:blank'],
+      {env,stdio:'ignore',timeout:15000});
+    const [code]=await once(child,'exit');
+    assert.equal(code,13,'Unexpected exit code for '+name);
+    console.log('Rejected '+name+' proxy settings');
+  }
+}
+
+async function runBrowser(profile,args,url,auth,endpoint) {
+  const env={...process.env,NO_PROXY:'localhost,127.0.0.1'};
+  delete env.CHROMIUM_HTTPS_PROXY;
+  if(endpoint) env.CHROMIUM_HTTPS_PROXY=endpoint;
   const child=spawn(browser,['--headless','--no-first-run','--no-default-browser-check',
     '--disable-background-networking','--disable-component-update','--disable-extensions',
     '--disable-sync','--disable-gpu','--remote-debugging-port=0','--user-data-dir='+profile,
-    ...args,'about:blank'],{stdio:'ignore',env:{...process.env,NO_PROXY:'localhost,127.0.0.1'}});
+    ...args,'about:blank'],{stdio:'ignore',env});
   const exit=once(child,'exit');
   let socket;
   try {
@@ -152,9 +175,10 @@ async function scenario(mode,outer,inner) {
     const pins=[...(mode==='proxy-cert'?[]:[outer.pin]),...(mode==='site-cert'?[]:[inner.pin])];
     const args=['--host-resolver-rules=MAP origin.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
       '--ignore-certificate-errors-spki-list='+pins.join(','),
-      mode==='control'?'--no-proxy-server':'--proxy-server=https://'+host+':'+p];
+      mode==='control'?'--no-proxy-server':patched?'--require-https-proxy':'--proxy-server=https://'+host+':'+p];
     const result=await runBrowser(profile,args,'https://'+authority+'/',
-      mode==='auth-ok'?{origin:'https://'+host+':'+p,password}:null);
+      mode==='auth-ok'?{origin:'https://'+host+':'+p,password}:null,
+      patched && mode!=='control'?'https://'+host+':'+p:undefined);
     console.log(JSON.stringify({mode,...result,tunnels,hits,attempts,accepted,forwarded,challenges,authenticated,resets}));
     const success=['control','ok','auth-ok'].includes(mode);
     assert.equal(result.rendered,success);
@@ -180,6 +204,7 @@ async function scenario(mode,outer,inner) {
   } finally {origin.close();proxy.close();}
 }
 try {
+  if(patched) await checkRejectedStartup();
   const outer=certificate(host),inner=certificate('origin.test');
   for(const mode of ['control','ok','proxy-cert','site-cert','drop','auth','auth-ok','reset']) await scenario(mode,outer,inner);
 } finally {rmSync(root,{recursive:true,force:true,maxRetries:5});}

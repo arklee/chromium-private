@@ -1,0 +1,107 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+index 9783461..c07954d 100644
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -305,6 +305,7 @@ if (!is_android && !is_mac) {
+         "app/chrome_main.h",
+         "app/chrome_main_delegate.cc",
+         "app/chrome_main_delegate.h",
++        "app/required_https_proxy.h",
+         "app/startup_timestamps.h",
+       ]
+ 
+@@ -450,6 +451,7 @@ if (is_win) {
+       "app/chrome_main.h",
+       "app/chrome_main_delegate.cc",
+       "app/chrome_main_delegate.h",
++      "app/required_https_proxy.h",
+       "app/startup_timestamps.h",
+     ]
+ 
+@@ -1373,6 +1375,7 @@ if (is_win) {
+       "app/chrome_main.h",
+       "app/chrome_main_delegate.cc",
+       "app/chrome_main_delegate.h",
++      "app/required_https_proxy.h",
+       "app/chrome_main_mac.h",
+       "app/chrome_main_mac.mm",
+       "app/startup_timestamps.h",
+@@ -1849,6 +1852,7 @@ if (is_android) {
+       "app/android/chrome_main_delegate_android.h",
+       "app/chrome_main_delegate.cc",
+       "app/chrome_main_delegate.h",
++      "app/required_https_proxy.h",
+       "app/startup_timestamps.h",
+     ]
+ 
+@@ -2105,6 +2109,7 @@ if (enable_separate_renderer_binary) {
+   _chrome_renderer_sources = [
+     "app/chrome_main_delegate.cc",
+     "app/chrome_main_delegate.h",
++    "app/required_https_proxy.h",
+     "app/chrome_renderer_main.cc",
+     "app/llvm_profile_util.cc",
+     "app/llvm_profile_util.h",
+diff --git a/chrome/app/BUILD.gn b/chrome/app/BUILD.gn
+index aaf985d..c9bc270 100644
+--- a/chrome/app/BUILD.gn
++++ b/chrome/app/BUILD.gn
+@@ -178,6 +178,7 @@ static_library("test_support") {
+   sources = [
+     "chrome_main_delegate.cc",
+     "chrome_main_delegate.h",
++    "required_https_proxy.h",
+     "startup_timestamps.h",
+   ]
+ 
+diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
+index f0ad3d8..3fab6cc 100644
+--- a/chrome/app/chrome_main_delegate.cc
++++ b/chrome/app/chrome_main_delegate.cc
+@@ -17,6 +17,7 @@
+ #include "base/compiler_specific.h"
+ #include "base/cpu.h"
+ #include "base/dcheck_is_on.h"
++#include "base/environment.h"
+ #include "base/features.h"
+ #include "base/files/file_path.h"
+ #include "base/files/file_util.h"
+@@ -166,8 +167,8 @@
+ #include "v8/include/v8.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+-#include "base/environment.h"
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
++#include "chrome/app/required_https_proxy.h"
+ #endif
+ 
+ #if BUILDFLAG(IS_LINUX)
+@@ -1313,6 +1314,27 @@ std::optional<int> ChromeMainDelegate::BasicStartupComplete() {
+ 
+ #if !defined(BUILDING_CHROME_RENDERER)
+   const bool is_browser = !command_line.HasSwitch(switches::kProcessType);
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
++  if (is_browser && command_line.HasSwitch("require-https-proxy")) {
++    const auto endpoint = base::Environment().GetVar("CHROMIUM_HTTPS_PROXY");
++    if (!endpoint || !required_https_proxy::IsValidEndpoint(*endpoint) ||
++        command_line.HasSwitch(switches::kNoProxyServer) ||
++        command_line.HasSwitch(switches::kProxyAutoDetect) ||
++        command_line.HasSwitch(switches::kProxyPacUrl) ||
++        command_line.HasSwitch(switches::kProxyBypassList) ||
++        (command_line.HasSwitch(switches::kProxyServer) &&
++         command_line.GetSwitchValueASCII(switches::kProxyServer) != *endpoint)) {
++      LOG(ERROR) << "Missing, invalid or conflicting HTTPS proxy settings.";
++      return CHROME_RESULT_CODE_UNSUPPORTED_PARAM;
++    }
++    // Preserve an identical proxy switch when Chromium relaunches itself.
++    if (!command_line.HasSwitch(switches::kProxyServer)) {
++      base::CommandLine::ForCurrentProcess()->AppendSwitchASCII(
++          switches::kProxyServer, *endpoint);
++    }
++  }
++#endif
++
+ #if BUILDFLAG(IS_WIN)
+   if (is_browser) {
+     CHECK(!command_line.HasSwitch(switches::kChildModuleVersion));

@@ -1,0 +1,50 @@
+"""Apply the desktop patch to a clean Chromium checkout for one build."""
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent
+REVISION = (ROOT / "revision").read_text().strip()
+
+
+def patch():
+    name = "chrome/app/required_https_proxy.h"
+    header = (ROOT / Path(name).name).read_text().splitlines()
+    addition = [f"diff --git a/{name} b/{name}", "new file mode 100644",
+                "--- /dev/null", f"+++ b/{name}", f"@@ -0,0 +1,{len(header)} @@"]
+    addition.extend("+" + line for line in header)
+    return ((ROOT / "startup.patch").read_text() + "\n".join(addition) + "\n").encode()
+
+
+def apply(src, reverse=False, check=False):
+    args = ["git", "apply", "--whitespace=error"]
+    if reverse:
+        args.append("--reverse")
+    if check:
+        args.append("--check")
+    subprocess.run(args, cwd=src, input=patch(), check=True)
+
+
+def main():
+    src = Path.cwd()
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if head != REVISION:
+        sys.exit(f"Expected Chromium {REVISION}, got {head}")
+    if subprocess.check_output(["git", "status", "--porcelain"]):
+        sys.exit("Chromium checkout has local changes")
+    if len(sys.argv) != 3 or sys.argv[1] not in ("win", "mac"):
+        sys.exit("Usage from Chromium src: python3 overlay.py win|mac out/Directory")
+    win = sys.argv[1] == "win"
+    output = sys.argv[2]
+    apply(src, check=True)
+    apply(src)
+    try:
+        subprocess.run(["gn.bat" if win else "gn", "gen", output], check=True)
+        subprocess.run(["autoninja.bat" if win else "autoninja", "-C", output,
+                        "mini_installer" if win else "chrome"], check=True)
+    finally:
+        apply(src, reverse=True)
+
+
+if __name__ == "__main__":
+    main()
