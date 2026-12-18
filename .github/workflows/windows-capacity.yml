@@ -1,0 +1,74 @@
+name: Windows Chromium capacity probe
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  measure:
+    if: github.event.repository.visibility == 'public'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Measure local volumes and inspect the Windows toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires an ephemeral GitHub-hosted runner' }
+          function Get-DiskSnapshot {
+            Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
+              [pscustomobject]@{Drive=$_.DeviceID; Format=$_.FileSystem; Total=$_.Size; Free=$_.FreeSpace}
+            }
+          }
+          function Show-DiskSnapshot($stage,$snapshot) {
+            foreach ($d in $snapshot) {
+              "PROBE $stage $($d.Drive) $($d.Format) totalGB=$([math]::Round($d.Total/1e9,2)) freeGB=$([math]::Round($d.Free/1e9,2)) freeGiB=$([math]::Round($d.Free/1GB,2)) freeBytes=$($d.Free)"
+            }
+          }
+          $before = @(Get-DiskSnapshot)
+          Show-DiskSnapshot 'before' $before
+          $os=Get-CimInstance Win32_OperatingSystem
+          $pc=Get-CimInstance Win32_ComputerSystem
+          "PROBE $env:ImageOS $env:ImageVersion $($os.Caption) cpu=$($pc.NumberOfLogicalProcessors) ramGiB=$([math]::Round($pc.TotalPhysicalMemory/1GB,2)) availableGiB=$([math]::Round($os.FreePhysicalMemory/1MB,2)) workspace=$env:GITHUB_WORKSPACE"
+          $vswhere="${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            & $vswhere -products '*' -property installationVersion | ForEach-Object {"PROBE VS $_"}
+            $vs=& $vswhere -latest -version '[18.0,)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.ATLMFC -property installationPath
+            "PROBE VS2026_Cpp_MFC=$vs"
+          }
+          $kit="${env:ProgramFiles(x86)}\Windows Kits\10"
+          Get-ChildItem "$kit\Include" -Directory | ForEach-Object {"PROBE SDK $($_.Name)"}
+          $dbg="$kit\Debuggers\x64\dbghelp.dll"
+          if (Test-Path $dbg) { "PROBE debugger=$((Get-Item $dbg).VersionInfo.FileVersion)" } else { "PROBE debugger=missing" }
+          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -match '^Windows Software Development Kit' } |
+            ForEach-Object { "PROBE SDK installer $($_.DisplayVersion)" }
+          $paths=@(
+            'C:\Android','C:\Program Files (x86)\Android','C:\Program Files\Android',
+            'C:\Program Files\Microsoft SDKs\Azure','C:\Program Files\Microsoft SDKs\Azure CLI',
+            'C:\Program Files\Microsoft\Azure Functions Core Tools',
+            'C:\Program Files\Amazon','C:\Program Files\Google\Cloud SDK',
+            'C:\Program Files\Eclipse Adoptium','C:\Program Files\Java',
+            'C:\Program Files\dotnet\sdk','C:\Program Files\dotnet\packs',
+            'C:\Program Files\R','C:\Program Files\PostgreSQL',
+            'C:\Program Files\Microsoft SQL Server','C:\Program Files\LLVM',
+            'C:\Program Files\Unity','C:\Program Files\NVIDIA GPU Computing Toolkit',
+            'C:\hostedtoolcache\windows\go','C:\hostedtoolcache\windows\Ruby',
+            'C:\hostedtoolcache\windows\Java_Temurin-Hotspot_jdk',
+            'C:\hostedtoolcache\windows\PyPy','C:\hostedtoolcache\windows\CodeQL',
+            'C:\hostedtoolcache\windows\Boost','C:\hostedtoolcache\windows\Rust',
+            'C:\Rust','C:\msys64','C:\Selenium','C:\vcpkg','C:\ProgramData\chocolatey\cache'
+          )
+          foreach ($path in $paths) {
+            if (!(Test-Path -LiteralPath $path -PathType Container)) { continue }
+            if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {continue}
+            $size=(Get-ChildItem -LiteralPath $path -File -Force -Recurse -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+            "PROBE candidateGB=$([math]::Round($size/1e9,2)) $path"
+            $cleanErrors=@()
+            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable cleanErrors
+            if ($cleanErrors.Count) { "PROBE skippedLocked=$($cleanErrors.Count) $path" }
+          }
+          $after = @(Get-DiskSnapshot)
+          Show-DiskSnapshot 'after' $after
+          $total=($after | Where-Object Format -eq NTFS | Measure-Object Free -Sum).Sum
+          $message="PROBE combined NTFS freeGB=$([math]::Round($total/1e9,2)) meets100GB=$($total -ge 100000000000)"
+          $message
+          $message >> $env:GITHUB_STEP_SUMMARY
