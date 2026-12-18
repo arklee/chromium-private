@@ -1,6 +1,6 @@
 // Loopback-only Chromium integration test. Requires Node 22.4+ and OpenSSL.
 import {execFileSync, spawn} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync, mkdirSync} from 'node:fs';
+import {mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash, createPublicKey, randomUUID} from 'node:crypto';
@@ -10,6 +10,7 @@ import {connect,createServer as tcpServer} from 'node:net';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import assert from 'node:assert/strict';
+import {settingsPage} from './settings.mjs';
 
 const browser = process.argv[2];
 const patched = process.argv.includes('--patched');
@@ -49,7 +50,9 @@ async function checkRejectedStartup() {
   }
 }
 
-async function runBrowser(profile,args,url,auth,endpoint) {
+async function runBrowser(profile,args,url,auth,endpoint,settings) {
+  // A restarted profile may still contain the previous debugging port.
+  rmSync(join(profile,'DevToolsActivePort'),{force:true});
   const env={...process.env,NO_PROXY:'localhost,127.0.0.1'};
   delete env.CHROMIUM_HTTPS_PROXY;
   if(endpoint) env.CHROMIUM_HTTPS_PROXY=endpoint;
@@ -103,9 +106,10 @@ async function runBrowser(profile,args,url,auth,endpoint) {
       });
       await call('Fetch.enable',{handleAuthRequests:true,patterns:[{resourceType:'Document'}]});
     }
-    const result=await call('Page.navigate',{url});
+    if(settings) await settingsPage(call,settings.action,settings.endpoint);
+    const result=url ? await call('Page.navigate',{url}) : {};
     let rendered=false;
-    if(!result.errorText) {
+    if(url && !result.errorText) {
       for(let i=0;i<50;i++) {
         const r=await call('Runtime.evaluate',{expression:'document.title === "loopback-ok"'});
         if(r.result.value===true){rendered=true;break;}
@@ -176,6 +180,42 @@ async function scenario(mode,outer,inner) {
     const args=['--host-resolver-rules=MAP origin.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
       '--ignore-certificate-errors-spki-list='+pins.join(','),
       mode==='control'?'--no-proxy-server':patched?'--require-https-proxy':'--proxy-server=https://'+host+':'+p];
+    const endpoint='https://'+host+':'+p;
+    if(mode==='profile') {
+      args.pop();
+      // Exercise the same Chromium preference dictionary on a stock browser.
+      const directory=join(profile,'Default');
+      mkdirSync(directory);
+      const file=join(directory,'Preferences');
+      writeFileSync(file,JSON.stringify({proxy:{
+        mode:'fixed_servers',server:endpoint,desktop_https_proxy:true,
+      }}));
+      for(let i=0;i<2;i++) {
+        const before=forwarded;
+        const saved=await runBrowser(profile,args,'https://'+authority+'/');
+        assert(saved.rendered && forwarded>before && accepted===forwarded && !leaked);
+        assert.equal(JSON.parse(readFileSync(file,'utf8')).proxy.desktop_https_proxy,true);
+      }
+      assert.deepEqual(tunnels[0],['h2','TLSv1.3']);
+      console.log('Profile HTTPS proxy routed both launches without a proxy switch');
+      return;
+    }
+    if(mode==='settings') {
+      args.pop(); // Neither a proxy switch nor the strict startup flag.
+      await runBrowser(profile,args,null,null,null,{action:'save',endpoint});
+      const pref=()=>JSON.parse(readFileSync(join(profile,'Default','Preferences'),'utf8')).proxy;
+      assert.equal(pref().server,endpoint);
+      assert.equal(pref().desktop_https_proxy,true);
+      const saved=await runBrowser(profile,args,'https://'+authority+'/');
+      assert(saved.rendered && forwarded>0 && accepted===forwarded && !leaked);
+      assert.deepEqual(tunnels[0],['h2','TLSv1.3']);
+      await runBrowser(profile,[...args,'--require-https-proxy'],null,null,endpoint,
+                       {action:'locked',endpoint});
+      await runBrowser(profile,args,null,null,null,{action:'reset',endpoint});
+      assert.equal(pref()?.desktop_https_proxy,undefined);
+      console.log('Settings save, restart, HTTPS tunnel, strict lock and reset passed');
+      return;
+    }
     const result=await runBrowser(profile,args,'https://'+authority+'/',
       mode==='auth-ok'?{origin:'https://'+host+':'+p,password}:null,
       patched && mode!=='control'?'https://'+host+':'+p:undefined);
@@ -207,4 +247,6 @@ try {
   if(patched) await checkRejectedStartup();
   const outer=certificate(host),inner=certificate('origin.test');
   for(const mode of ['control','ok','proxy-cert','site-cert','drop','auth','auth-ok','reset']) await scenario(mode,outer,inner);
+  await scenario('profile',outer,inner);
+  if(patched) await scenario('settings',outer,inner);
 } finally {rmSync(root,{recursive:true,force:true,maxRetries:5});}

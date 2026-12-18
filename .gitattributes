@@ -1,3 +1,4 @@
-*.patch text eol=lf
+*.patch text eol=lf whitespace=-blank-at-eol
 *.h text eol=lf
 *.cc text eol=lf
+*.cmd whitespace=cr-at-eol

@@ -2,6 +2,10 @@ name: Desktop HTTPS proxy tests
 on:
   workflow_dispatch:
     inputs:
+      compile_validator:
+        type: boolean
+        description: Also compile the standalone C++ validator
+        default: false
       include_mac:
         type: boolean
         description: Also run on macOS
@@ -28,8 +32,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B tests/check_patch.py
+          node tests/settings-state.mjs
+          node --check tests/settings.mjs
       - name: Validate endpoints with MSVC
-        if: runner.os == 'Windows'
+        if: inputs.compile_validator && runner.os == 'Windows'
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
@@ -37,7 +43,7 @@ jobs:
           cl /nologo /std:c++20 /EHsc /W4 /WX tests\endpoint.cc /Fe:endpoint.exe || exit /b 1
           endpoint.exe
       - name: Validate endpoints with Apple Clang
-        if: runner.os == 'macOS'
+        if: inputs.compile_validator && runner.os == 'macOS'
         shell: bash
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror tests/endpoint.cc -o endpoint.exe

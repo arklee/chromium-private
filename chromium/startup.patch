@@ -43,10 +43,21 @@ index 9783461..c07954d 100644
      "app/llvm_profile_util.cc",
      "app/llvm_profile_util.h",
 diff --git a/chrome/app/BUILD.gn b/chrome/app/BUILD.gn
-index aaf985d..c9bc270 100644
+index aaf985d..f1065b6 100644
 --- a/chrome/app/BUILD.gn
 +++ b/chrome/app/BUILD.gn
-@@ -178,6 +178,7 @@ static_library("test_support") {
+@@ -164,6 +164,10 @@ grit_strings("branded_strings") {
+   }
+ }
+ 
++source_set("required_https_proxy") {
++  public = [ "required_https_proxy.h" ]
++}
++
+ static_library("test_support") {
+   testonly = true
+   visibility = [
+@@ -178,6 +182,7 @@ static_library("test_support") {
    sources = [
      "chrome_main_delegate.cc",
      "chrome_main_delegate.h",
@@ -105,3 +116,369 @@ index f0ad3d8..3fab6cc 100644
  #if BUILDFLAG(IS_WIN)
    if (is_browser) {
      CHECK(!command_line.HasSwitch(switches::kChildModuleVersion));
+diff --git a/chrome/browser/resources/settings/system_page/system_page.css b/chrome/browser/resources/settings/system_page/system_page.css
+index 83e6dfb..95e114e 100644
+--- a/chrome/browser/resources/settings/system_page/system_page.css
++++ b/chrome/browser/resources/settings/system_page/system_page.css
+@@ -17,3 +17,35 @@
+   display: flex;
+   flex: 1;
+ }
++
++#desktopProxy {
++  padding-block: 18px;
++}
++
++#desktopProxyEndpoint {
++  background: var(--cr-input-background-color);
++  border: 1px solid var(--cr-separator-color);
++  border-radius: 8px;
++  box-sizing: border-box;
++  color: inherit;
++  font: inherit;
++  margin: 12px 0 6px;
++  padding: 10px 12px;
++  width: 100%;
++}
++
++#desktopProxyEndpoint[aria-invalid='true'] {
++  border-color: var(--cr-fallback-color-error);
++}
++
++#desktopProxyActions {
++  align-items: center;
++  display: flex;
++  flex-wrap: wrap;
++  gap: 10px;
++  margin-top: 14px;
++}
++
++#desktopProxyActions a {
++  margin-inline-end: auto;
++}
+diff --git a/chrome/browser/resources/settings/system_page/system_page.html.ts b/chrome/browser/resources/settings/system_page/system_page.html.ts
+index adbd03b..3e1bc5a 100644
+--- a/chrome/browser/resources/settings/system_page/system_page.html.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.html.ts
+@@ -60,6 +60,38 @@ export function getHtml(this: SettingsSystemPageElement) {
+   ` : ''}
+ </if>
+ 
++<if expr="is_win or is_macosx">
++  <div id="desktopProxy" class="cr-row">
++    <div class="flex">
++      <label for="desktopProxyEndpoint">$i18n{desktopProxyTitle}</label>
++      <div class="secondary" id="desktopProxyHelp">$i18n{desktopProxyHint}</div>
++      <input id="desktopProxyEndpoint" dir="ltr" type="text" maxlength="267"
++          autocomplete="off" spellcheck="false" placeholder="https://proxy.example.com:443"
++          aria-describedby="desktopProxyHelp desktopProxyStatus"
++          aria-invalid="${this.desktopProxy_?.status === 'invalid' ? 'true' : 'false'}"
++          .value="${this.proxyDraft_}" @input="${this.onProxyInput_}"
++          ?disabled="${this.proxyLocked_()}">
++      <div id="desktopProxyStatus" role="status" class="secondary">
++        ${this.proxyStatus_()}
++      </div>
++      <div id="desktopProxyActions">
++        <a href="chrome://password-manager/passwords" target="_blank"
++            rel="noopener">$i18n{desktopProxyPasswords}</a>
++        <cr-button id="desktopProxyReset"
++            ?disabled="${this.proxyLocked_() || !this.desktopProxy_?.endpoint}"
++            @click="${() => this.updateDesktopProxy_('reset')}">
++          $i18n{desktopProxyReset}
++        </cr-button>
++        <cr-button id="desktopProxySave" class="action-button"
++            ?disabled="${this.proxyLocked_() || !this.proxyDraft_ ||
++                this.proxyDraft_ === this.desktopProxy_?.endpoint}"
++            @click="${() => this.updateDesktopProxy_('save')}">
++          $i18n{desktopProxyApply}
++        </cr-button>
++      </div>
++    </div>
++  </div>
++</if>
+   <div class="settings-row-group">
+     <div id="proxy" class="cr-row" @click="${this.onProxyClick_}"
+         ?actionable="${this.isProxyDefault_}">
+diff --git a/chrome/browser/resources/settings/system_page/system_page.ts b/chrome/browser/resources/settings/system_page/system_page.ts
+index 23b247f..31ea25a 100644
+--- a/chrome/browser/resources/settings/system_page/system_page.ts
++++ b/chrome/browser/resources/settings/system_page/system_page.ts
+@@ -19,6 +19,7 @@ import '../settings_page/settings_section.js';
+ import {PrefService} from '/shared/settings/prefs2/pref_service.js';
+ import {PrefServiceObserverMixinLit} from '/shared/settings/prefs2/pref_service_observer_mixin_lit.js';
+ import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
++import {sendWithPromise} from 'chrome://resources/js/cr.js';
+ import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
+ 
+@@ -35,6 +36,11 @@ import {getCss} from './system_page.css.js';
+ import {getHtml} from './system_page.html.js';
+ import {SystemPageBrowserProxyImpl} from './system_page_browser_proxy.js';
+ 
++interface DesktopProxyState {
++  endpoint: string;
++  status: 'ok'|'locked'|'changed'|'invalid';
++}
++
+ interface ProxyOverrideRule {
+   DestinationMatchers: string[];
+   ProxyList: string[];
+@@ -74,6 +80,9 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+ 
+   static override get properties() {
+     return {
++      desktopProxy_: {type: Object},
++      proxyDraft_: {type: String},
++      proxyBusy_: {type: Boolean},
+       isProxyEnforcedByPolicy_: {type: Boolean},
+       isProxyDefault_: {type: Boolean},
+       isProxyEnforcedByMultipleSources_: {type: Boolean},
+@@ -88,6 +97,62 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+     };
+   }
+ 
++  protected accessor desktopProxy_: DesktopProxyState|undefined;
++  protected accessor proxyDraft_: string = '';
++  protected accessor proxyBusy_: boolean = false;
++  private proxyGeneration_: number = 0;
++
++  protected proxyLocked_(): boolean {
++    return !this.desktopProxy_ || this.proxyBusy_ ||
++        this.desktopProxy_.status === 'locked' ||
++        this.desktopProxy_.status === 'changed';
++  }
++
++  protected proxyStatus_(): string {
++    switch (this.desktopProxy_?.status) {
++      case 'invalid': return loadTimeData.getString('desktopProxyInvalid');
++      case 'locked': return loadTimeData.getString('desktopProxyLocked');
++      case 'changed': return loadTimeData.getString('desktopProxyChanged');
++      case 'ok':
++        return loadTimeData.getString(
++            this.desktopProxy_.endpoint ? 'desktopProxyOn' : 'desktopProxyOff');
++      default: return '';
++    }
++  }
++
++  protected onProxyInput_(e: Event) {
++    this.proxyDraft_ = (e.target as HTMLInputElement).value;
++    if (this.desktopProxy_?.status === 'invalid') {
++      this.desktopProxy_ = {...this.desktopProxy_, status: 'ok'};
++    }
++  }
++
++  protected async updateDesktopProxy_(action: 'read'|'save'|'reset') {
++    if (action !== 'read' && this.proxyLocked_()) {
++      return;
++    }
++    const generation = ++this.proxyGeneration_;
++    this.proxyBusy_ = true;
++    try {
++      const state = await sendWithPromise<DesktopProxyState>(
++          'desktopHttpsProxy', action, this.desktopProxy_?.endpoint ?? '',
++          action === 'save' ? this.proxyDraft_ : '');
++      if (generation !== this.proxyGeneration_) {
++        return;
++      }
++      this.desktopProxy_ = state;
++      if (state.status !== 'invalid') {
++        this.proxyDraft_ = state.endpoint;
++      }
++    } catch {
++      this.desktopProxy_ = {status: 'changed', endpoint: ''};
++    } finally {
++      if (generation === this.proxyGeneration_) {
++        this.proxyBusy_ = false;
++      }
++    }
++  }
++
+   protected accessor isProxyEnforcedByPolicy_: boolean = false;
+   protected accessor isProxyDefault_: boolean = false;
+   protected accessor isProxyEnforcedByMultipleSources_: boolean = false;
+@@ -118,6 +183,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+ 
+   override connectedCallback() {
+     super.connectedCallback();
++    void this.updateDesktopProxy_('read');
+ 
+     this.mirrorPrefs({
+       'proxy': 'proxyPref_',
+diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
+index b67a02b..2f16dad 100644
+--- a/chrome/browser/ui/webui/settings/BUILD.gn
++++ b/chrome/browser/ui/webui/settings/BUILD.gn
+@@ -389,6 +389,8 @@ source_set("impl") {
+       "system_handler.cc",
+     ]
+     deps += [
++      "//chrome/app:required_https_proxy",
++      "//components/proxy_config",
+       "//chrome/browser/default_browser",
+       "//chrome/browser/profiles:gaia_info_update_service",
+       "//chrome/browser/ui/startup/default_browser_prompt",
+diff --git a/chrome/browser/ui/webui/settings/system_handler.cc b/chrome/browser/ui/webui/settings/system_handler.cc
+index b781e81..b9cb692 100644
+--- a/chrome/browser/ui/webui/settings/system_handler.cc
++++ b/chrome/browser/ui/webui/settings/system_handler.cc
+@@ -4,36 +4,148 @@
+ 
+ #include "chrome/browser/ui/webui/settings/system_handler.h"
+ 
++#include <string>
++#include <utility>
++
++#include "base/command_line.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/metrics/user_metrics_action.h"
++#include "base/values.h"
++#include "chrome/app/required_https_proxy.h"
+ #include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/gpu/gpu_mode_manager.h"
+ #include "chrome/browser/ui/webui/settings/settings_utils.h"
++#include "chrome/common/chrome_switches.h"
++#include "components/prefs/pref_service.h"
++#include "components/proxy_config/proxy_config_dictionary.h"
++#include "components/proxy_config/proxy_config_pref_names.h"
+ #include "content/public/browser/web_ui.h"
+ #include "content/public/browser/web_ui_data_source.h"
+ 
+ namespace settings {
+ 
++namespace {
++
++using proxy_config::prefs::kProxy;
++using proxy_config::prefs::kProxyOverrideRules;
++
++base::DictValue DesktopConfig(const std::string& endpoint) {
++  auto config = ProxyConfigDictionary::CreateFixedServers(endpoint, "");
++  config.Set("desktop_https_proxy", true);
++  return config;
++}
++
++// Never replace an existing proxy configuration we did not create.
++bool ReadDesktopProxy(Profile* profile, std::string* endpoint) {
++  const auto& cmd = *base::CommandLine::ForCurrentProcess();
++  if (!profile->IsRegularProfile() || cmd.HasSwitch("require-https-proxy") ||
++      cmd.HasSwitch(switches::kProxyServer) ||
++      cmd.HasSwitch(switches::kProxyPacUrl) ||
++      cmd.HasSwitch(switches::kProxyAutoDetect) ||
++      cmd.HasSwitch(switches::kProxyBypassList) ||
++      cmd.HasSwitch(switches::kNoProxyServer)) {
++    return false;
++  }
++  auto* prefs = profile->GetPrefs();
++  const auto* pref = prefs->FindPreference(kProxy);
++  if (!pref || !pref->IsUserModifiable() || pref->IsExtensionControlled() ||
++      pref->IsManaged() || !prefs->GetList(kProxyOverrideRules).empty()) {
++    return false;
++  }
++  const auto* stored = prefs->GetUserPrefValue(kProxy);
++  if (!stored) {
++    return pref->IsDefaultValue();
++  }
++  const auto* config = stored->GetIfDict();
++  const auto* server = config ? config->FindString("server") : nullptr;
++  if (!server || !required_https_proxy::IsValidEndpoint(*server) ||
++      *config != DesktopConfig(*server) || *config != prefs->GetDict(kProxy)) {
++    return false;
++  }
++  *endpoint = *server;
++  return true;
++}
++
++}  // namespace
++
+ SystemHandler::SystemHandler() = default;
+ 
+ SystemHandler::~SystemHandler() = default;
+ 
+ // static
+ void SystemHandler::AddLoadTimeData(content::WebUIDataSource* data_source) {
++  const bool zh = g_browser_process->GetApplicationLocale().starts_with("zh");
++  data_source->AddString("desktopProxyTitle", zh ? u"HTTPS 代理" : u"HTTPS proxy");
++  data_source->AddString("desktopProxyHint",
++      zh ? u"仅用于当前个人资料。需要登录时，请在浏览器提示框中输入凭据。"
++         : u"Applies to this profile. Enter credentials only when prompted.");
++  data_source->AddString("desktopProxyApply", zh ? u"保存并启用" : u"Save and enable");
++  data_source->AddString("desktopProxyReset", zh ? u"恢复系统设置" : u"Use system settings");
++  data_source->AddString("desktopProxyOn", zh ? u"已设置" : u"Configured");
++  data_source->AddString("desktopProxyOff", zh ? u"跟随系统" : u"System settings");
++  data_source->AddString("desktopProxyLocked",
++      zh ? u"当前配置由其他来源控制，或此个人资料不支持修改。"
++         : u"Controlled elsewhere or unavailable for this profile.");
++  data_source->AddString("desktopProxyInvalid",
++      zh ? u"请输入 HTTPS 地址和端口，不要包含账号、密码或路径。"
++         : u"Enter an HTTPS address and port without credentials or a path.");
++  data_source->AddString("desktopProxyChanged",
++      zh ? u"设置已更改，请重新加载此页面。" : u"Settings changed. Reload this page.");
++  data_source->AddString("desktopProxyPasswords",
++      zh ? u"管理已保存的密码" : u"Manage saved passwords");
+   data_source->AddBoolean(
+       "hardwareAccelerationEnabledAtStartup",
+       g_browser_process->gpu_mode_manager()->initial_gpu_mode_pref());
+ }
+ 
+ void SystemHandler::RegisterMessages() {
++  web_ui()->RegisterMessageCallback(
++      "desktopHttpsProxy",
++      base::BindRepeating(&SystemHandler::HandleDesktopProxy,
++                          base::Unretained(this)));
+   web_ui()->RegisterMessageCallback(
+       "showProxySettings",
+       base::BindRepeating(&SystemHandler::HandleShowProxySettings,
+                           base::Unretained(this)));
+ }
+ 
++void SystemHandler::HandleDesktopProxy(const base::ListValue& args) {
++  if (args.size() != 4 || !args[0].is_string() || !args[1].is_string() ||
++      !args[2].is_string() || !args[3].is_string()) {
++    return;
++  }
++  AllowJavascript();
++  auto* profile = Profile::FromWebUI(web_ui());
++  const auto& action = args[1].GetString();
++  const auto& expected = args[2].GetString();
++  const auto& next = args[3].GetString();
++  std::string current;
++  std::string status = "ok";
++  if (!ReadDesktopProxy(profile, &current)) {
++    status = "locked";
++  } else if (action != "read") {
++    // Compare against the last value the page saw, including across tabs.
++    if (current != expected) {
++      status = "changed";
++    } else if (action == "save" && required_https_proxy::IsValidEndpoint(next)) {
++      profile->GetPrefs()->SetDict(kProxy, DesktopConfig(next));
++      current = next;
++    } else if (action == "reset" && !current.empty() && next.empty()) {
++      profile->GetPrefs()->ClearPref(kProxy);
++      current.clear();
++    } else {
++      status = "invalid";
++    }
++  }
++  base::DictValue response;
++  response.Set("status", status);
++  response.Set("endpoint", current);
++  ResolveJavascriptCallback(args[0], response);
++}
++
+ void SystemHandler::HandleShowProxySettings(const base::ListValue& args) {
+   base::RecordAction(base::UserMetricsAction("Options_ShowProxySettings"));
+   settings_utils::ShowNetworkProxySettings(web_ui()->GetWebContents());
+diff --git a/chrome/browser/ui/webui/settings/system_handler.h b/chrome/browser/ui/webui/settings/system_handler.h
+index 7a7cc88..2841115 100644
+--- a/chrome/browser/ui/webui/settings/system_handler.h
++++ b/chrome/browser/ui/webui/settings/system_handler.h
+@@ -33,6 +33,7 @@ class SystemHandler : public SettingsPageUIHandler {
+  private:
+   // Handler for the "showProxySettings" message. No args.
+   void HandleShowProxySettings(const base::ListValue& args);
++  void HandleDesktopProxy(const base::ListValue& args);
+ };
+ 
+ }  // namespace settings

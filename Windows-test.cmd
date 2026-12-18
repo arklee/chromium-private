@@ -10,7 +10,7 @@ if not exist "%BROWSER%" if "%~1"=="" set "BROWSER=%LOCALAPPDATA%\Google\Chrome\
 if not exist "%BROWSER%" (echo Drag chrome.exe onto this script. & goto failed)
 node tests\proxy.mjs "%BROWSER%"
 if errorlevel 1 goto failed
-echo PASS - all eight checks completed.
+echo PASS - all nine checks completed.
 pause
 exit /b 0
 :failed

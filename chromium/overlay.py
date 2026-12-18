@@ -4,16 +4,16 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent
-REVISION = (ROOT / "revision").read_text().strip()
+REVISION = (ROOT / "revision").read_text(encoding='utf-8').strip()
 
 
 def patch():
     name = "chrome/app/required_https_proxy.h"
-    header = (ROOT / Path(name).name).read_text().splitlines()
+    header = (ROOT / Path(name).name).read_text(encoding='utf-8').splitlines()
     addition = [f"diff --git a/{name} b/{name}", "new file mode 100644",
                 "--- /dev/null", f"+++ b/{name}", f"@@ -0,0 +1,{len(header)} @@"]
     addition.extend("+" + line for line in header)
-    return ((ROOT / "startup.patch").read_text() + "\n".join(addition) + "\n").encode()
+    return ((ROOT / "startup.patch").read_text(encoding='utf-8') + "\n".join(addition) + "\n").encode()
 
 
 def apply(src, reverse=False, check=False):
@@ -26,12 +26,19 @@ def apply(src, reverse=False, check=False):
 
 
 def main():
+    if sys.argv[1:] == ["--export"]:
+        sys.stdout.buffer.write(patch())
+        return
     src = Path.cwd()
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     if head != REVISION:
         sys.exit(f"Expected Chromium {REVISION}, got {head}")
     if subprocess.check_output(["git", "status", "--porcelain"]):
         sys.exit("Chromium checkout has local changes")
+    if sys.argv[1:] == ["--check"]:
+        apply(src, check=True)
+        print("Patch ready at", head)
+        return
     if len(sys.argv) != 3 or sys.argv[1] not in ("win", "mac"):
         sys.exit("Usage from Chromium src: python3 overlay.py win|mac out/Directory")
     win = sys.argv[1] == "win"
