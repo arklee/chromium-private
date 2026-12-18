@@ -1,0 +1,69 @@
+name: Windows Chromium staged build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: chromium-staged
+  cancel-in-progress: false
+jobs:
+  stage1:
+    uses: ./.github/workflows/windows-slice.yml
+    with:
+      stage: 1
+      minutes: 30
+  stage2:
+    needs: stage1
+    if: needs.stage1.outputs.result == 'resume'
+    uses: ./.github/workflows/windows-slice.yml
+    with:
+      stage: 2
+      minutes: 265
+  stage3:
+    needs: stage2
+    if: needs.stage2.outputs.result == 'resume'
+    uses: ./.github/workflows/windows-slice.yml
+    with:
+      stage: 3
+      minutes: 265
+  stage4:
+    needs: stage3
+    if: needs.stage3.outputs.result == 'resume'
+    uses: ./.github/workflows/windows-slice.yml
+    with:
+      stage: 4
+      minutes: 265
+  stage5:
+    needs: stage4
+    if: needs.stage4.outputs.result == 'resume'
+    uses: ./.github/workflows/windows-slice.yml
+    with:
+      stage: 5
+      minutes: 265
+  stage6:
+    needs: stage5
+    if: needs.stage5.outputs.result == 'resume'
+    uses: ./.github/workflows/windows-slice.yml
+    with:
+      stage: 6
+      minutes: 265
+  stage7:
+    needs: stage6
+    if: needs.stage6.outputs.result == 'resume'
+    uses: ./.github/workflows/windows-slice.yml
+    with:
+      stage: 7
+      minutes: 265
+  stage8:
+    needs: stage7
+    if: needs.stage7.outputs.result == 'resume'
+    uses: ./.github/workflows/windows-slice.yml
+    with:
+      stage: 8
+      minutes: 265
+  unfinished:
+    needs: stage8
+    if: needs.stage8.outputs.result == 'resume'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "::error::Stage budget exhausted before installer validation" && exit 1
