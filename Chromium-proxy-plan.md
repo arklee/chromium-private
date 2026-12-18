@@ -4,16 +4,20 @@ Windows x64 优先，macOS Apple Silicon 作为可选目标。Linux 暂缓，仅
 
 ## 桌面构建顺序
 
-1. 先在 Windows x64 上构建未改动的 Chromium，确认安装包可在干净的 Windows 测试机启动。记录首次与增量构建时间，再复测代理、证书错误与断线行为。Windows 通过后再验证 macOS。
+1. 使用固定版本和自动补丁先在 Windows x64 上构建 Chromium，确认安装包可在干净的 Windows 测试机启动。记录首次与增量构建时间，再复测代理、证书错误与断线行为。Windows 通过后再验证 macOS。
 2. macOS 首轮假设使用 Apple Silicon，独立手动触发，不阻塞 Windows。先在本机测试应用包。若需 Intel 或通用包，再单独评估。两个平台均未配置发布签名或 Apple 公证。
 3. Windows 主线当前要求 VS 2026、桌面 C++、MFC/ATL、Windows 11 SDK 10.0.28000.2270 及调试工具 10.0.26100.3323 或更高。至少 100 GB 空闲 NTFS。macOS 使用 APFS、Xcode 和匹配的 macOS SDK。固定版本后以对应提交的文档为准。建议两端预留 300 GB 可用空间以容纳增量构建。
 4. [Windows 官方说明](https://chromium.googlesource.com/chromium/src/+/main/docs/windows_build_instructions.md) · [Mac 官方说明](https://chromium.googlesource.com/chromium/src/+/main/docs/mac_build_instructions.md)
 
-### GitHub Actions 基线工作流
+### GitHub Actions 完整构建模板
 
 构建模板 ci/chromium.yml.example（复制到私有仓库的 .github/workflows/chromium.yml） 仅供受信任的私有仓库手动运行。将文件置于默认分支，使用专用自托管机器，保留系统和架构默认标签，添加 chromium 标签。Windows 需要 PowerShell 7。运行器服务账号需能直接调用 Git 和 depot_tools，预先在短路径准备独立的 gclient 工作区，设置 CHROMIUM_SRC 指向其中的 src。不要指向日常开发目录，工作流会同步依赖并重写专用输出目录的构建参数。
 
 提前检出并审查目标版本，手动输入对应的完整小写提交 SHA。主仓库必须干净，依赖和构建工具由专机维护。默认只运行 Windows，产物保留五天。此流程要求运行器已检出 chromium/revision 指定的提交。构建时自动应用仓库内的启动补丁。完整编译尚待在目标机器执行。
+
+## 编译前进度
+
+两端已通过补丁检查、设置页模拟测试和预装 Chrome 的九项回归。完整的启动与设置页补丁尚未编译。新构建机可通过 chromium/prepare.py 下载固定源码，实际大容量工作区和本机工具链仍需在目标机验证。详见 [README](README.md)。
 
 ## 设计评审
 

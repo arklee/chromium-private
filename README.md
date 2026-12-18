@@ -1,27 +1,30 @@
 # Chromium 桌面 HTTPS 代理
 
-第一版为 Windows 和 macOS 提供可选的启动检查，基于 [Chromium 0a02ae1](https://github.com/chromium/chromium/commit/0a02ae1f340f977435f8733bd05012a76919c41d)。仓库保存增量补丁、测试和构建工具。尚未发布安装包。
+面向 Windows x64 和 Apple Silicon Mac 的源码补丁。基于 [Chromium 0a02ae1](https://github.com/chromium/chromium/commit/0a02ae1f340f977435f8733bd05012a76919c41d)。当前处于编译前阶段，尚无安装包。
 
-## 配置与边界
+## 两种配置方式
 
-定制版启动时同时指定 `--require-https-proxy` 和环境变量 `CHROMIUM_HTTPS_PROXY`，变量值形如 `https://proxy.example.com:443`。地址只能包含 ASCII 主机名或标准点分十进制 IPv4 和明确端口。暂不支持 IPv6 字面量、路径、账号密码、代理列表或直连备选。由 Chromium 处理代理认证挑战。地址会出现在浏览器进程的启动参数中，请勿写入密钥。
+**浏览器设置**。在定制版的「设置 → 系统」打开 HTTPS 代理，填写形如 `https://proxy.example.com:443` 的地址，选择「保存并启用」。选择「恢复系统设置」只清除本功能保存的配置。地址写入当前个人资料的代理偏好，不修改操作系统。页面显示的是配置状态，不代表服务器可达。
 
-启用后，缺少地址、无效地址、自动发现、PAC、绕过列表、禁用代理或不同的显式代理均使启动失败。未启用时保持上游默认行为。改动只对新启动的浏览器主进程有效。使用独立用户目录，切换配置前退出旧实例。原版 Chrome 会忽略这个新开关，请勿依赖它保护原版浏览器。
+**严格启动**。定制版以 `--require-https-proxy` 启动时从环境变量 `CHROMIUM_HTTPS_PROXY` 读取同格式地址。地址缺失、无效，或与禁用代理、自动发现、PAC、绕过列表或其他代理地址冲突时拒绝启动。此时设置页只读。启动检查仅作用于新的浏览器主进程，请使用独立用户目录并先退出旧实例。原版浏览器不会识别这个开关。
 
-单一代理规则仍受 Chromium 的隐式本地地址例外、策略、扩展和其他网络路径影响。没有实现系统级断网保护。未改变 TLS、CONNECT 或代理服务器协议。
+- 地址只接受 ASCII 主机名或标准点分十进制 IPv4，以及 1 至 65535 的十进制端口。拒绝账号密码、路径、代理列表、直连备选和 IPv6 字面量。地址本身不是秘密，可能出现在个人资料或进程参数中。
+- 代理要求认证时使用 Chromium 原生登录框。保存和自动填充取决于浏览器密码管理器、用户选择和策略。设置页提供密码管理入口，不另外收集或存储密码。恢复系统设置不会删除密码管理器内的记录。
+- 遇到策略、扩展、启动参数、其他来源的代理设置或不受支持的个人资料时，编辑器会锁定。保存时重新检查当前值，避免旧标签页覆盖新配置。
+- 保留 Chromium 的 TLS、HTTP CONNECT、隐式本地地址例外和策略优先级。没有实现系统级断网保护，也不保证 DNS、WebRTC 或其他路径都经由代理。
 
-## 验证与构建
+## 编译前验证
 
-公开工作流在两端编译独立 C++ 校验模块，下载固定提交的三份上游文件验证补丁应用与撤回，并用预装 Chrome 验证原生网络路径。只有完整构建工作流会在定制二进制上验证启动拒绝和实际代理流量。定制测试要求三类异常配置均返回上游不支持参数的退出码 13，再执行八项网络测试。
+[Windows 与 macOS 的检查记录](https://github.com/arklee/chromium-private/actions/runs/50226408384)包括九份固定版本文件的补丁应用与逐字节撤回、界面绑定检查、模拟 WebUI 通信的状态测试，以及两端预装 Chrome 的九项回环测试。公开工作流 Desktop HTTPS proxy tests 默认关闭独立 C++ 编译，默认只测 Windows，可勾选 include_mac。
 
-## Windows 优先
+九项分别覆盖直连对照、HTTPS 代理、代理证书错误、目标证书错误、握手前断开、认证失败、认证成功、已建立隧道重置、个人资料保存后重启。最后一项直接写入临时配置文件，再启动两次浏览器。测试仅对临时测试公钥使用证书例外，认证测试只发送随机测试凭据。未测试正式 CA、凭据实际入库、真实公网和安装器。tests/results-linux.jsonl 是早期六项测试的历史记录。
 
-- 本地快速验证需要 Node.js 24 和 OpenSSL 3。安装 Git for Windows 时通常已经附带 OpenSSL。解压后双击 Windows-test.cmd 可测试已安装的 Chrome，也可将自编译的 chrome.exe 拖到脚本上。测试只使用临时配置，不更改系统根证书。
-- GitHub 标准机器可以运行 Desktop HTTPS proxy tests。在 Actions 中手动运行。默认只测 Windows，勾选 include_mac 后增加 Mac。该任务无需完整 Chromium 工作区。私有仓库可能消耗 Actions 配额。
-- 完整构建流程保存在 ci/chromium.yml.example，公开仓库不会加载该模板。仅在受信任的私有仓库中将其复制为 .github/workflows/chromium.yml，再使用专用自托管机器构建。Windows 源码检出时请关闭 Git 的 core.autocrlf 以保留上游 LF 换行。环境要求见计划，另需 OpenSSL 3 可从服务账号的 PATH 调用。工作流设置 Node.js 24，调用 chromium/overlay.py 在固定版本上应用补丁、编译并撤回补丁。构建进程被强制终止时请检查工作区。仅在定制版测试通过后上传安装包或应用包。未验证安装器本身、签名或自动升级。
+Windows 本地回归需要 Node.js 24 和 OpenSSL 3。双击 Windows-test.cmd 测试本机 Chrome，或拖入浏览器可执行文件。完整构建模板另加定制版专用测试，验证三类启动拒绝、真实设置页操作、跨重启访问、严格模式锁定和恢复系统设置。
 
-## 测试边界
+## 准备源码
 
-测试只向本机临时端口发起测试页请求。直连对照证明目标可直接访问。其余七项比较目标接受的 TCP 连接数与代理成功转发数，并校验页面标题、错误类型和浏览器退出状态。代理仅接受指定的测试域名和随机端口。正向用例只对本次生成的测试公钥设置证书例外。证书失败用例分别去除一侧例外。没有验证正式 CA、证书过期、系统凭据保存、DNS 或 WebRTC。断线用例分别在代理握手前关闭 TCP、在目标站收到 HTTPS 请求后重置 CONNECT 流。认证成功用例仅向本机测试代理提交随机凭据，并检查目标站没有收到认证头。
+运行器要求见[构建计划](Chromium-proxy-plan.md)。在目标系统先安装 Git、depot_tools 和对应工具链，确保运行账号能使用 Python 3.10 以上版本。准备脚本需要联网下载 Chromium 及依赖，目标须为空目录，建议 300 GB 可用空间。
 
-tests/results-linux.jsonl 记录早期六项测试在本机 Chromium 156 下两轮运行。accepted 是目标站接受的 TCP 数，forwarded 是代理成功连接目标的次数，hits 是目标收到的 HTTP 请求，attempts 包括浏览器后台连接尝试。结果不代表 Windows 或 macOS 已通过。
+1. 使用 `python3 -B chromium/prepare.py D:\cr` 准备 Windows 工作区，Mac 可用 `python3 -B chromium/prepare.py ~/cr`。脚本固定版本，关闭常规同步钩子，检查补丁后停止，不运行 GN 或 Ninja。已有干净源码树时可从 src 目录调用本项目的 `chromium/overlay.py --check`，无需重新下载。
+2. `chromium/startup.patch` 与 `chromium/required_https_proxy.h` 共同构成补丁。直接使用构建模板时不要预先打补丁。需要单文件时可用 Python 调用 `overlay.patch()` 获取完整字节，或在支持二进制重定向的终端将 `python3 -B chromium/overlay.py --export` 输出保存为补丁。
+3. 完整构建模板 ci/chromium.yml.example 在公开仓库中不生效。仅在受信任的私有构建仓库使用，仓库需包含同版本的 chromium 和 tests 目录。将运行器环境变量 CHROMIUM_SRC 指向准备好的 src 目录。显式启动完整构建后，模板才会同步、执行钩子、应用补丁、生成构建文件、编译、撤回补丁并测试产物。强制中断后应检查源码树。签名和 Apple 公证尚未配置。
