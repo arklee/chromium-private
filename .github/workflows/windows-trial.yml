@@ -1,0 +1,78 @@
+name: Windows hosted Chromium trial
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  chromium:
+    if: github.event.repository.visibility == 'public'
+    runs-on: windows-latest
+    timeout-minutes: 359
+    env:
+      DEPOT_TOOLS_WIN_TOOLCHAIN: '0'
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Check fresh disk and Visual Studio
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw "Requires GitHub hosted VM"}
+          $volume = Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object FileSystem -eq 'NTFS' | Sort-Object FreeSpace -Descending | Select-Object -First 1
+          Get-PSDrive -PSProvider FileSystem
+          if ($volume.FreeSpace -lt 100000000000) {throw 'No NTFS volume has 100 GB available'}
+          $vs=& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -version '[18.0,)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.ATLMFC -property installationPath
+          if (!$vs) {throw 'Missing VS 2026 C++ and ATL/MFC'}
+          "vs2026_install=$vs" >> $env:GITHUB_ENV
+          "BUILDROOT=$($volume.DeviceID)\cr" >> $env:GITHUB_ENV
+          "TOOLS=$($volume.DeviceID)\dt" >> $env:GITHUB_ENV
+          "Fresh $($volume.DeviceID) free GB: $([math]::Round($volume.FreeSpace/1e9,2))" >> $env:GITHUB_STEP_SUMMARY
+      - name: Install Microsoft Windows SDK 10.0.28000.2270 if missing
+        shell: pwsh
+        run: |
+          $header="${env:ProgramFiles(x86)}\Windows Kits\10\Include\10.0.28000.0\um\Windows.h"
+          if (!(Test-Path $header)) {
+            $exe="$env:RUNNER_TEMP\winsdksetup.exe"
+            curl.exe -fLsS --retry 3 'https://go.microsoft.com/fwlink/?linkid=2370315' -o $exe
+            $signature=Get-AuthenticodeSignature $exe
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation') { throw 'Invalid SDK signature' }
+            $proc=Start-Process -FilePath $exe -ArgumentList '/quiet /norestart /features +' -Wait -PassThru
+            "SDK setup exit code $($proc.ExitCode)"
+          }
+          if (!(Test-Path $header)) {throw 'SDK 28000 headers not installed'}
+          Get-PSDrive -PSProvider FileSystem
+      - name: Bootstrap depot_tools
+        shell: cmd
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "%TOOLS%" || exit /b 1
+          set "PATH=%TOOLS%;%PATH%"
+          call gclient.bat --version || exit /b 1
+          echo %TOOLS%>>"%GITHUB_PATH%"
+      - name: Fetch pinned source and check patch
+        shell: pwsh
+        run: |
+          python3 -B chromium/prepare.py "$env:BUILDROOT"
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          Get-PSDrive -PSProvider FileSystem
+      - name: Run hooks, build patched mini installer and test
+        shell: pwsh
+        run: |
+          python3 -B chromium/local.py "$env:BUILDROOT\src" --jobs 4 --build
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          Copy-Item "$env:BUILDROOT\src\out\CIWin\mini_installer.exe" "$env:RUNNER_TEMP\mini_installer.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chromium-windows-x64
+          path: ${{ runner.temp }}/mini_installer.exe
+          if-no-files-found: error
+      - name: Report remaining space
+        if: always()
+        shell: pwsh
+        run: Get-PSDrive -PSProvider FileSystem
