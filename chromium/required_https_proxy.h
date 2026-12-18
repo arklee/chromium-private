@@ -1,9 +1,7 @@
 #ifndef CHROME_APP_REQUIRED_HTTPS_PROXY_H_
 #define CHROME_APP_REQUIRED_HTTPS_PROXY_H_
 
-#include <charconv>
 #include <string_view>
-#include <system_error>
 
 namespace required_https_proxy {
 
@@ -25,9 +23,13 @@ inline bool IsValidEndpoint(std::string_view endpoint) {
     return false;
   }
   unsigned value = 0;
-  const auto result = std::from_chars(port.data(), port.data() + port.size(), value);
-  if (result.ec != std::errc() || result.ptr != port.data() + port.size() ||
-      value == 0 || value > 65535) {
+  for (char digit : port) {
+    if (digit < '0' || digit > '9') {
+      return false;
+    }
+    value = value * 10 + static_cast<unsigned>(digit - '0');
+  }
+  if (value > 65535) {
     return false;
   }
 

@@ -23,11 +23,23 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - name: Verify upstream patch and run C++ validation tests
+      - name: Verify upstream patch
         shell: bash
         run: |
           set -euo pipefail
           python3 -B tests/check_patch.py
+      - name: Validate endpoints with MSVC
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cl /nologo /std:c++20 /EHsc /W4 /WX tests\endpoint.cc /Fe:endpoint.exe || exit /b 1
+          endpoint.exe
+      - name: Validate endpoints with Apple Clang
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
           clang++ -std=c++20 -Wall -Wextra -Werror tests/endpoint.cc -o endpoint.exe
           ./endpoint.exe
       - name: Test installed Chrome on Windows
