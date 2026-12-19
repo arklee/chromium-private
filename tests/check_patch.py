@@ -42,6 +42,10 @@ def check(root):
     assert 'required_https_proxy::IsValidEndpoint(next)' in handler
     for element in ['Endpoint','Save','Reset','Status']:
         assert f'id="desktopProxy{element}"' in template
+    for action in ('Reset', 'Save'):
+        handler_name = f'onDesktopProxy{action}Click_'
+        assert '@click="${this.' + handler_name + '}"' in template
+        assert f'protected {handler_name}()' in page
     assert 'type="password"' not in template
 
 

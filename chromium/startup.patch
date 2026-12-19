@@ -183,13 +183,13 @@ index adbd03b..3e1bc5a 100644
 +            rel="noopener">$i18n{desktopProxyPasswords}</a>
 +        <cr-button id="desktopProxyReset"
 +            ?disabled="${this.proxyLocked_() || !this.desktopProxy_?.endpoint}"
-+            @click="${this.onDesktopProxyReset_}">
++            @click="${this.onDesktopProxyResetClick_}">
 +          $i18n{desktopProxyReset}
 +        </cr-button>
 +        <cr-button id="desktopProxySave" class="action-button"
 +            ?disabled="${this.proxyLocked_() || !this.proxyDraft_ ||
 +                this.proxyDraft_ === this.desktopProxy_?.endpoint}"
-+            @click="${this.onDesktopProxySave_}">
++            @click="${this.onDesktopProxySaveClick_}">
 +          $i18n{desktopProxyApply}
 +        </cr-button>
 +      </div>
@@ -267,11 +267,11 @@ index 23b247f..31ea25a 100644
 +    }
 +  }
 +
-+  protected onDesktopProxyReset_() {
++  protected onDesktopProxyResetClick_() {
 +    void this.updateDesktopProxy_('reset');
 +  }
 +
-+  protected onDesktopProxySave_() {
++  protected onDesktopProxySaveClick_() {
 +    void this.updateDesktopProxy_('save');
 +  }
 +
