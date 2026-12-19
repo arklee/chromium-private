@@ -183,13 +183,13 @@ index adbd03b..3e1bc5a 100644
 +            rel="noopener">$i18n{desktopProxyPasswords}</a>
 +        <cr-button id="desktopProxyReset"
 +            ?disabled="${this.proxyLocked_() || !this.desktopProxy_?.endpoint}"
-+            @click="${() => this.updateDesktopProxy_('reset')}">
++            @click="${this.onDesktopProxyReset_}">
 +          $i18n{desktopProxyReset}
 +        </cr-button>
 +        <cr-button id="desktopProxySave" class="action-button"
 +            ?disabled="${this.proxyLocked_() || !this.proxyDraft_ ||
 +                this.proxyDraft_ === this.desktopProxy_?.endpoint}"
-+            @click="${() => this.updateDesktopProxy_('save')}">
++            @click="${this.onDesktopProxySave_}">
 +          $i18n{desktopProxyApply}
 +        </cr-button>
 +      </div>
@@ -233,13 +233,13 @@ index 23b247f..31ea25a 100644
        isProxyEnforcedByPolicy_: {type: Boolean},
        isProxyDefault_: {type: Boolean},
        isProxyEnforcedByMultipleSources_: {type: Boolean},
-@@ -88,6 +97,62 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -88,6 +97,70 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
      };
    }
  
 +  protected accessor desktopProxy_: DesktopProxyState|undefined;
 +  protected accessor proxyDraft_: string = '';
-+  protected accessor proxyBusy_: boolean = false;
++  private accessor proxyBusy_: boolean = false;
 +  private proxyGeneration_: number = 0;
 +
 +  protected proxyLocked_(): boolean {
@@ -267,7 +267,15 @@ index 23b247f..31ea25a 100644
 +    }
 +  }
 +
-+  protected async updateDesktopProxy_(action: 'read'|'save'|'reset') {
++  protected onDesktopProxyReset_() {
++    void this.updateDesktopProxy_('reset');
++  }
++
++  protected onDesktopProxySave_() {
++    void this.updateDesktopProxy_('save');
++  }
++
++  private async updateDesktopProxy_(action: 'read'|'save'|'reset') {
 +    if (action !== 'read' && this.proxyLocked_()) {
 +      return;
 +    }
@@ -296,7 +304,7 @@ index 23b247f..31ea25a 100644
    protected accessor isProxyEnforcedByPolicy_: boolean = false;
    protected accessor isProxyDefault_: boolean = false;
    protected accessor isProxyEnforcedByMultipleSources_: boolean = false;
-@@ -118,6 +183,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
+@@ -118,6 +191,7 @@ export class SettingsSystemPageElement extends SettingsSystemPageElementBase
  
    override connectedCallback() {
      super.connectedCallback();
