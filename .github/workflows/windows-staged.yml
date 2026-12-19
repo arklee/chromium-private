@@ -3,32 +3,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: chromium-staged
   cancel-in-progress: false
 jobs:
-  stage1:
-    uses: ./.github/workflows/windows-slice.yml
-    with:
-      stage: 1
-      minutes: 30
-  stage2:
-    needs: stage1
-    if: needs.stage1.outputs.result == 'resume'
-    uses: ./.github/workflows/windows-slice.yml
-    with:
-      stage: 2
-      minutes: 265
-  stage3:
-    needs: stage2
-    if: needs.stage2.outputs.result == 'resume'
-    uses: ./.github/workflows/windows-slice.yml
-    with:
-      stage: 3
-      minutes: 265
   stage4:
-    needs: stage3
-    if: needs.stage3.outputs.result == 'resume'
     uses: ./.github/workflows/windows-slice.yml
     with:
       stage: 4

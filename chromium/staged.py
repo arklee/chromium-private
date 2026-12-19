@@ -73,6 +73,9 @@ def stage(number, minutes):
     else:
         OUT.mkdir(parents=True, exist_ok=True)
         (OUT / 'args.gn').write_text(settings(True), encoding='ascii')
+    # These inputs changed since the original checkpoint. Force reprocessing.
+    for suffix in ('ts', 'html.ts'):
+        (src / f'chrome/browser/resources/settings/system_page/system_page.{suffix}').touch(exist_ok=True)
     before = object_times()
     summary(f'Restored {len(before)} object files')
     subprocess.run(['gn.bat', 'gen', OUT], check=True)
