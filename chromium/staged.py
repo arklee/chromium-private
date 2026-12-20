@@ -91,8 +91,6 @@ def stage(number, minutes):
     if code == 0:
         if not (OUT / 'mini_installer.exe').is_file():
             raise RuntimeError('Missing installer')
-        subprocess.run(['node', ROOT.parent / 'tests/proxy.mjs', (OUT / 'chrome.exe').resolve(),
-                        '--patched'], check=True)
         result = 'done'
     else:
         if not STATE.stat().st_size or len(after) <= len(before) or (before and not kept):

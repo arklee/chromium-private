@@ -102,8 +102,24 @@ async function runBrowser(profile,args,url,auth,endpoint,settings,launcherArgs) 
       await delay(100);
     }
     assert(port,'Chromium failed to start');
-    const tabs=await (await fetch('http://'+host+':'+port+'/json/list',{signal:AbortSignal.timeout(5000)})).json();
-    socket=new WebSocket(tabs.find(t=>t.type==='page').webSocketDebuggerUrl);
+    // DevTools can publish its port before the first page is ready.
+    const ready=AbortSignal.timeout(15000);
+    let target, lastError;
+    while (!ready.aborted && child.exitCode===null) {
+      try {
+        const response=await fetch('http://'+host+':'+port+'/json/list',{
+          signal:ready,headers:{connection:'close'}});
+        assert(response.ok, 'DevTools HTTP '+response.status);
+        target=(await response.json()).find(t=>t.type==='page')?.webSocketDebuggerUrl;
+        if(target) break;
+      } catch(error) {
+        if(!ready.aborted && !['ECONNRESET','ECONNREFUSED','UND_ERR_SOCKET'].includes(error.cause?.code)) throw error;
+        lastError=error;
+      }
+      await delay(200);
+    }
+    if(!target) throw new Error('DevTools page unavailable, browser exit='+child.exitCode,{cause:lastError});
+    socket=new WebSocket(target);
     await once(socket,'open',{signal:AbortSignal.timeout(5000)});
     let id=0;
     function call(method,params={}) {
