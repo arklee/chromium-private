@@ -88,10 +88,12 @@ async function runBrowser(profile,args,url,auth,endpoint,settings,launcherArgs) 
   const env={...process.env,NO_PROXY:'localhost,127.0.0.1'};
   delete env.CHROMIUM_HTTPS_PROXY;
   if(endpoint) env.CHROMIUM_HTTPS_PROXY=endpoint;
+  const diagnostics=process.env.TEST_BROWSER_DIAGNOSTICS==='1';
   const child=spawn(browser,['--headless',
+    ...(diagnostics?['--enable-logging=stderr']:[]),
     '--disable-background-networking','--disable-component-update','--disable-extensions',
     '--disable-sync','--disable-gpu','--remote-debugging-port=0',...args,
-    ...(launcherArgs??['--no-first-run','--no-default-browser-check','--user-data-dir='+profile,'about:blank'])],{stdio:'ignore',env});
+    ...(launcherArgs??['--no-first-run','--no-default-browser-check','--user-data-dir='+profile,'about:blank'])],{stdio:diagnostics?['ignore','ignore','inherit']:'ignore',env});
   const exit=once(child,'exit');
   let socket;
   try {
@@ -101,7 +103,7 @@ async function runBrowser(profile,args,url,auth,endpoint,settings,launcherArgs) 
       if(port) break;
       await delay(100);
     }
-    assert(port,'Chromium failed to start');
+    assert(port,'No DevTools port, Chromium exit='+child.exitCode+' signal='+child.signalCode);
     // DevTools can publish its port before the first page is ready.
     const ready=AbortSignal.timeout(15000);
     let target, lastError;

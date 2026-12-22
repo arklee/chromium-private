@@ -1,0 +1,36 @@
+name: Test packaged Windows Chromium
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50580556917'
+          name: chromium-windows-x64
+          path: package
+      - name: Install into the disposable runner user profile
+        shell: pwsh
+        run: |
+          $p=Start-Process .\package\mini_installer.exe -ArgumentList '--do-not-launch-chrome --verbose-logging' -Wait -PassThru
+          "Installer exit $($p.ExitCode)"
+          $browser="$env:LOCALAPPDATA\Chromium\Application\chrome.exe"
+          if (!(Test-Path $browser)) { throw 'Missing installed Chromium' }
+          "BROWSER_PATH=$browser" >> $env:GITHUB_ENV
+      - name: Test installed Chromium
+        shell: pwsh
+        env:
+          TEST_BROWSER_DIAGNOSTICS: '1'
+        run: node tests/proxy.mjs "$env:BROWSER_PATH" --patched
