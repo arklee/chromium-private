@@ -10,11 +10,24 @@
       "automatic_https": {"disable_redirects":true},
       "read_header_timeout": "10s",
       "idle_timeout": "3m",
-      "routes": [{"handle": [{
-        "handler": "desktop_proxy",
-        "accounts": "/etc/desktop-proxy/accounts",
-        "stats": "/var/lib/desktop-proxy/traffic.json"
-      }]}]
+      "routes": [
+        {
+          "match": [{"host": ["proxy.example.com"], "not": [{"method": ["CONNECT"]}]}],
+          "terminal": true,
+          "handle": [
+            {"handler": "headers", "response": {"set": {
+              "X-Content-Type-Options": ["nosniff"],
+              "Referrer-Policy": ["no-referrer"]
+            }}},
+            {"handler": "file_server", "root": "/srv/desktop-proxy/site"}
+          ]
+        },
+        {"handle": [{
+          "handler": "desktop_proxy",
+          "accounts": "/etc/desktop-proxy/accounts",
+          "stats": "/var/lib/desktop-proxy/traffic.json"
+        }]}
+      ]
     }}}
   }
 }

@@ -1,6 +1,11 @@
 name: Build gateway and desktop launchers
 on:
   workflow_dispatch:
+    inputs:
+      gateway_only:
+        description: Build only the Linux gateway
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -41,7 +46,7 @@ jobs:
       - name: Package systemd deployment
         run: |
           cp server/README.md server/deploy/
-          tar -C server/deploy -czf gateway-linux-x64.tar.gz desktop-proxy gateway.json desktop-proxy.service install.sh README.md
+          tar -C server/deploy -czf gateway-linux-x64.tar.gz desktop-proxy gateway.json desktop-proxy.service install.sh index.html README.md
           sha256sum gateway-linux-x64.tar.gz > gateway-linux-x64.tar.gz.sha256
       - uses: actions/upload-artifact@v7
         with:
@@ -50,6 +55,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   desktop:
+    if: ${{ !inputs.gateway_only }}
     strategy:
       fail-fast: false
       matrix:

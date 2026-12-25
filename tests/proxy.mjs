@@ -4,7 +4,7 @@ import {mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join,relative,isAbsolute} from 'node:path';
 import {createHash, createPublicKey, randomUUID} from 'node:crypto';
-import {createServer} from 'node:https';
+import {createServer,get} from 'node:https';
 import {createSecureServer} from 'node:http2';
 import {connect,createServer as tcpServer} from 'node:net';
 import {once} from 'node:events';
@@ -326,7 +326,14 @@ async function gatewayTest(outer,inner) {
   const server=config.apps.http.servers.gateway;
   server.listen=[host+':'+port];
   server.automatic_https={disable:true};
-  const handler=server.routes[0].handle[0];
+  const [site,proxyRoute]=server.routes;
+  site.match[0].host=[host];
+  const webRoot=join(root,'site');
+  mkdirSync(webRoot);
+  const homepage=readFileSync(new URL('../server/deploy/index.html',import.meta.url),'utf8');
+  writeFileSync(join(webRoot,'index.html'),homepage);
+  site.handle.find(h=>h.handler==='file_server').root=webRoot;
+  const handler=proxyRoute.handle[0];
   handler.accounts=accounts;
   handler.stats=join(root,'traffic.json');
   const env={...process.env,TEST_PROXY_ROOT:root,HOME:root,XDG_DATA_HOME:root,XDG_CONFIG_HOME:root};
@@ -344,10 +351,31 @@ async function gatewayTest(outer,inner) {
         const c=connect(port,host);
         try {await once(c,'connect');c.destroy();break;} catch {await delay(50);}
       }
+      const page=await new Promise((resolve,reject)=>{
+        get(endpoint+'/',{ca:outer.cert,agent:false},resolve).on('error',reject);
+      });
+      assert.equal(page.statusCode,200);
+      assert(!page.headers['proxy-authenticate']);
+      let body='';
+      page.setEncoding('utf8');
+      for await (const chunk of page) body+=chunk;
+      assert.equal(body,homepage);
       const {connect:h2}=await import('node:http2');
       const session=h2(endpoint,{ca:outer.cert});
       try {
-        for(const [secret,status] of [['',407],[password,403]]) {
+        for(const [path,status] of [['/',200],['/accounts/test.json',404],['/traffic.json',404],['/gateway.json',404]]) {
+          const stream=session.request({':path':path});
+          const [response]=await once(stream,'response',{signal:AbortSignal.timeout(5000)});
+          assert.equal(response[':status'],status);
+          assert(!response['proxy-authenticate']);
+          stream.close();
+        }
+        const forward=session.request({':authority':'origin.test',':path':'/'});
+        const [challenge]=await once(forward,'response',{signal:AbortSignal.timeout(5000)});
+        assert.equal(challenge[':status'],407);
+        forward.close();
+        console.log('Caddy website HTTP/1.1 + HTTP/2, private file isolation and proxy challenge passed');
+        for(const [secret,status] of [['',407],['wrong',407],[password,403]]) {
           const headers={':method':'CONNECT',':authority':'127.0.0.1:443'};
           if(secret) headers['proxy-authorization']='Basic '+Buffer.from('test:'+secret).toString('base64');
           const stream=session.request(headers);
