@@ -19,6 +19,16 @@ Caddy 将本站域名的非 CONNECT 请求交给静态网站，缺少的页面�
 
 升级时把新版发行包解压到新目录，使用原域名重新执行安装命令。服务会重启，现有连接会中断。原版默认配置在同域名下自动备份到 `/etc/desktop-proxy/gateway.json.before-site` 后升级。自定义配置保留，需手动合并新版 gateway.json 中位于 desktop_proxy 前的静态路由，替换示例域名后重启服务。已有账号、密码和首页保留。升级后用未启用代理的浏览器检查首页，再在定制 Chromium 中验证代理访问。
 
+## 反向代理本机网站
+
+可选工具需要 Python 3。在发行包目录执行，确保目标域名都已解析到此服务器。假设主域名为 web.example.com，本机两个公开网站分别通过 HTTP 监听 127.0.0.1 的 8080、9000 端口。
+
+    sudo python3 sites.py web.example.com=8080 blog.example.com=9000
+
+主域名也可以用作定制 Chromium 的 HTTPS 代理地址。网站访客直接访问后端提供的网页，网站的用户登录由网站自行处理。请勿把数据库、内部管理工具等私有服务作为公开网站。域名不要启用 CDN 转发。后端仅需监听回环地址。
+
+每次执行都要列出完整映射。端口范围为 1024 到 65535。若不指定主域名的映射，主域名保留静态首页。执行 `sudo python3 sites.py --static` 可以恢复单个静态站点。切换配置会重启服务并断开已有连接，账号不变。旧配置备份在 /etc/desktop-proxy/gateway.before-sites。工具拒绝覆盖手工定制的配置，可先用 `python3 sites.py --print web.example.com web.example.com=8080` 查看示例再自行合并。
+
 ## 本机管理
 
 以下操作在服务器执行，管理文件不对网络开放。请逐项使用，不要并发修改同一个账号。

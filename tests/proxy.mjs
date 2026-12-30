@@ -321,12 +321,22 @@ async function gatewayTest(outer,inner) {
   const port=await listen(portFinder);
   await new Promise(resolve=>portFinder.close(resolve));
   const endpoint='https://'+host+':'+port;
-  const config=JSON.parse(readFileSync(new URL('../server/deploy/gateway.json',import.meta.url)));
+  const {createServer:httpServer}=await import('node:http');
+  const {fileURLToPath}=await import('node:url');
+  const backend=httpServer((req,res)=>{
+    assert(!req.headers['proxy-authorization']);
+    assert.equal(req.headers['x-forwarded-proto'],'https');
+    res.end('backend '+req.url);
+  });
+  const backendPort=await listen(backend);
+  const generator=fileURLToPath(new URL('../server/deploy/sites.py',import.meta.url));
+  const config=JSON.parse(execFileSync('python3',[generator,'--print','web.test','app.test='+backendPort]));
   config.apps.tls.certificates={load_files:[{certificate:join(root,host+'.crt'),key:join(root,host+'.key')}]};
   const server=config.apps.http.servers.gateway;
   server.listen=[host+':'+port];
   server.automatic_https={disable:true};
-  const [site,proxyRoute]=server.routes;
+  const [site,app,proxyRoute]=server.routes;
+  assert.equal(app.match[0].host[0],'app.test');
   site.match[0].host=[host];
   const webRoot=join(root,'site');
   mkdirSync(webRoot);
@@ -370,6 +380,14 @@ async function gatewayTest(outer,inner) {
           assert(!response['proxy-authenticate']);
           stream.close();
         }
+        const reverse=session.request({':authority':'app.test',':path':'/health?q=1',
+          'proxy-authorization':'Basic dGVzdDp0ZXN0'});
+        const [web]=await once(reverse,'response',{signal:AbortSignal.timeout(5000)});
+        assert.equal(web[':status'],200);
+        let content='';
+        for await(const chunk of reverse) content+=chunk;
+        assert.equal(content,'backend /health?q=1');
+        console.log('Reverse proxy path, query and proxy credential isolation passed');
         const forward=session.request({':authority':'origin.test',':path':'/'});
         const [challenge]=await once(forward,'response',{signal:AbortSignal.timeout(5000)});
         assert.equal(challenge[':status'],407);
@@ -386,6 +404,11 @@ async function gatewayTest(outer,inner) {
       } finally {session.destroy();}
     } finally {prod.kill();await prodExit;}
     // A test-only dialer permits exactly origin.test:443 and nothing else.
+    // Replace the primary static site with a reverse proxy on the same host.
+    const shared=JSON.parse(execFileSync('python3',[generator,'--print','web.test','web.test='+backendPort]));
+    const [primary]=shared.apps.http.servers.gateway.routes;
+    primary.match[0].host=[host];
+    server.routes=[primary,proxyRoute];
     handler.handler='loopback_fixture';
     handler.origin=String(originPort);
     writeFileSync(endpointFile,JSON.stringify(config));
@@ -394,6 +417,13 @@ async function gatewayTest(outer,inner) {
     try {
       const [data]=await once(child.stdout,'data',{signal:AbortSignal.timeout(10000)});
       assert.match(data.toString(),/FIXTURE_READY/);
+      const siteResponse=await new Promise((resolve,reject)=>{
+        get(endpoint+'/shared',{ca:outer.cert,agent:false},resolve).on('error',reject);
+      });
+      assert.equal(siteResponse.statusCode,200);
+      let sharedBody='';
+      for await(const chunk of siteResponse) sharedBody+=chunk;
+      assert.equal(sharedBody,'backend /shared');
       const captured=process.env.TEST_LAUNCHER?await launchedProfile(profile,endpoint):null;
       if(captured) args.pop();
       const result=await runBrowser(captured?.profile??profile,args,'https://origin.test/',
@@ -405,7 +435,7 @@ async function gatewayTest(outer,inner) {
       const watchdog=setTimeout(()=>child.kill(),10000);
       try {assert.equal((await exit)[0],0);} finally {clearTimeout(watchdog);}
     }
-  } finally {origin.close();}
+  } finally {origin.close();backend.close();}
 }
 
 try {
