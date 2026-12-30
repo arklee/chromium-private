@@ -217,13 +217,15 @@ async function scenario(mode,outer,inner) {
     if(mode==='auth-ok') authenticated++;
     const peer=connect(port,host,()=>{
       forwarded++;
-      if(s.destroyed) return peer.destroy();
+      if(s.destroyed || s.closed) return peer.destroy();
       streams.set(peer.localPort,s);
       s.respond({':status':200});
       peer.pipe(s).pipe(peer);
     });
     peer.on('error',()=>s.destroy());
-    s.on('close',()=>peer.destroy());
+    // A cancelled speculative stream can close before the local TCP connect callback.
+    // Let that callback count the accepted socket and close it without sending data.
+    s.on('close',()=>{if(!peer.connecting) peer.destroy();});
   });
   const p=await listen(proxy);
   try {
